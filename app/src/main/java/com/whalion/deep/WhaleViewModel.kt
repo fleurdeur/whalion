@@ -219,7 +219,8 @@ class WhaleViewModel(app: Application) : AndroidViewModel(app) {
                 if (wantsLive) {
                     live = runCatching {
                         when (mode) {
-                            DiveMode.DAILY, DiveMode.ARCHIVE -> liveRepo.buildDaily(day)
+                            DiveMode.DAILY -> liveRepo.buildKrillionDaily(day).ifEmpty { liveRepo.buildDaily(day) }
+                            DiveMode.ARCHIVE -> liveRepo.buildDaily(day)
                             DiveMode.PRACTICE -> liveRepo.buildPractice(genreId ?: "", System.nanoTime())
                             else -> liveRepo.buildUnlimited(System.nanoTime(), recentUnlimited)
                         }
@@ -286,6 +287,7 @@ class WhaleViewModel(app: Application) : AndroidViewModel(app) {
                 _dive.value = d.copy(
                     busy = false,
                     guesses = d.guesses + 1,
+                    autocorrect = null,
                     message = "Already called. Try a different answer — no heart lost.",
                     messageKind = 3,
                 )
@@ -305,11 +307,23 @@ class WhaleViewModel(app: Application) : AndroidViewModel(app) {
             }
             val hit = verdict.hit
             if (hit == null) {
+                val correction = verdict.correction
+                if (correction != null) {
+                    _dive.value = d.copy(
+                        busy = false,
+                        guesses = d.guesses + 1,
+                        autocorrect = correction,
+                        message = "\"" + raw.trim() + "\" → \"" + correction + "\". Press DIVE again to confirm, or edit.",
+                        messageKind = 4,
+                    )
+                    return@launch
+                }
                 // Krillion lets you keep trying until the fuse burns out. Hearts
                 // punish the clock, not curiosity, so a beginner can explore.
                 _dive.value = d.copy(
                     busy = false,
                     guesses = d.guesses + 1,
+                    autocorrect = null,
                     message = if (live != null) "Not in the live set. Try another — no heart lost."
                     else "Not quite. Try another — no heart lost.",
                     messageKind = 3,
@@ -352,6 +366,7 @@ class WhaleViewModel(app: Application) : AndroidViewModel(app) {
             _dive.value = d.copy(
                 busy = false,
                 guesses = d.guesses + 1,
+                autocorrect = null,
                 points = d.points + hit.points,
                 results = d.results + result,
                 reveal = reveal,
@@ -367,7 +382,7 @@ class WhaleViewModel(app: Application) : AndroidViewModel(app) {
         if (d.strikes >= 3 || d.index >= d.prompts.lastIndex) {
             completeDive(d.copy(finished = true))
         } else {
-            _dive.value = d.copy(index = d.index + 1, reveal = null, message = null, messageKind = 0)
+            _dive.value = d.copy(index = d.index + 1, reveal = null, message = null, messageKind = 0, autocorrect = null)
         }
     }
 
@@ -416,6 +431,7 @@ class WhaleViewModel(app: Application) : AndroidViewModel(app) {
             reveal = reveal,
             message = message,
             messageKind = 1,
+            autocorrect = null,
         )
     }
 
@@ -428,6 +444,7 @@ class WhaleViewModel(app: Application) : AndroidViewModel(app) {
             guesses = d.guesses + 1,
             message = if (strikes >= 3) "Out of strikes. The dive ends here." else "Passed. Strike.",
             messageKind = 1,
+            autocorrect = null,
         )
         if (strikes >= 3) {
             completeDive(next.copy(finished = true))

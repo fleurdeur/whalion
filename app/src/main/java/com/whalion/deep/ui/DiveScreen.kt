@@ -156,6 +156,12 @@ fun DiveScreen(
     var confirmExit by remember { mutableStateOf(false) }
     var suggestions by remember { mutableStateOf(emptyList<String>()) }
     val reveal = dive.reveal
+    LaunchedEffect(dive.autocorrect) {
+        val fixed = dive.autocorrect ?: return@LaunchedEffect
+        input = fixed
+        suggestions = emptyList()
+    }
+    val correcting = dive.autocorrect != null && input.trim().equals(dive.autocorrect, ignoreCase = true)
     val prompt = dive.current
     var remaining by remember(prompt?.id) { mutableIntStateOf(PromptSeconds) }
     var plunging by remember(prompt?.id) { mutableStateOf(false) }
@@ -202,25 +208,22 @@ fun DiveScreen(
             if (profile.settings.haptics) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
         }
     }
-    LaunchedEffect(reveal) {
-        val r = reveal ?: return@LaunchedEffect
-        if (r.timedOut) {
-            Chiptune.sfx(Sfx.TIME, sound)
-        } else if (r.points > 0) {
-            Chiptune.sfx(Sfx.CORRECT, sound, r.tier)
-            if (profile.settings.haptics) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-        } else {
-            Chiptune.sfx(Sfx.WRONG, sound)
+    LaunchedEffect(dive.message, dive.guesses) {
+        when (dive.messageKind) {
+            3 -> {
+                Chiptune.sfx(Sfx.WRONG, sound)
+                if (profile.settings.haptics) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+            }
+            4 -> Chiptune.sfx(Sfx.CLICK, sound)
         }
     }
-
     // The clock survives a validation round-trip; it only resets on a new prompt.
     LaunchedEffect(prompt?.id, reveal == null, dive.busy) {
         if (reveal != null || dive.busy) return@LaunchedEffect
         while (remaining > 0) {
             delay(1000)
             remaining -= 1
-            if (remaining in 1..5) Chiptune.sfx(Sfx.TICK, sound)
+            if (remaining in 1..3) Chiptune.sfx(Sfx.TICK, sound)
             if (remaining == 0) {
                 Chiptune.sfx(Sfx.TIME, sound)
                 onTimeout()
@@ -288,7 +291,7 @@ fun DiveScreen(
                 exit = fadeOut(tween(140)) + shrinkVertically(tween(180)),
             ) {
                 val color = when (dive.messageKind) {
-                    2 -> Gold
+                    2, 4 -> Gold
                     3 -> Cyan
                     else -> Coral
                 }
@@ -306,7 +309,7 @@ fun DiveScreen(
                     PixelIcon(
                         when (dive.messageKind) {
                             2 -> PxIcon.GEM
-                            3 -> PxIcon.SPARKLE
+                            3, 4 -> PxIcon.SPARKLE
                             else -> PxIcon.HEART_CRACKED
                         },
                         color,
@@ -346,6 +349,7 @@ fun DiveScreen(
                             dive = dive,
                             reveal = reveal,
                             isLast = dive.index >= dive.prompts.lastIndex || dive.strikes >= 3,
+                            sound = sound,
                             onNext = onNext,
                             onResearch = { onResearch(reveal.answer) },
                         )
@@ -364,6 +368,8 @@ fun DiveScreen(
                     animate = !profile.settings.dataSaver,
                     remaining = remaining,
                     suggestions = suggestions,
+                    autocorrect = dive.autocorrect,
+                    correcting = correcting,
                     onSuggestion = { input = it },
                     onSubmit = {
                         if (input.isNotBlank() && !dive.busy) {
@@ -593,6 +599,8 @@ private fun AnswerDock(
     animate: Boolean,
     remaining: Int,
     suggestions: List<String>,
+    autocorrect: String?,
+    correcting: Boolean,
     onSuggestion: (String) -> Unit,
     onSubmit: () -> Unit,
     onSpeak: () -> Unit,
@@ -604,6 +612,38 @@ private fun AnswerDock(
             .imePadding()
             .padding(horizontal = 12.dp, vertical = 8.dp),
     ) {
+        AnimatedVisibility(
+            visible = correcting,
+            enter = fadeIn(tween(140)) + expandVertically(tween(180)),
+            exit = fadeOut(tween(120)) + shrinkVertically(tween(160)),
+        ) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 7.dp)
+                    .clip(CutCornerShape(5.dp))
+                    .background(Gold.copy(alpha = 0.14f))
+                    .border(1.dp, Gold.copy(alpha = 0.55f), CutCornerShape(5.dp))
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                PixelIcon(PxIcon.SPARKLE, Gold, size = 13.dp)
+                Spacer(Modifier.width(7.dp))
+                Text(
+                    "AUTOCORRECTED TO " + autocorrect.orEmpty().uppercase(),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Gold,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    "CONFIRM",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Cyan,
+                )
+            }
+        }
         TimerRail(remaining)
         Spacer(Modifier.height(7.dp))
         if (suggestions.isNotEmpty()) {
@@ -661,10 +701,15 @@ private fun AnswerDock(
             )
             Spacer(Modifier.width(6.dp))
             ChunkyButton(
-                text = if (busy) "…" else "DIVE",
-                modifier = Modifier.width(88.dp),
+                text = when {
+                    busy -> "…"
+                    correcting -> "CONFIRM"
+                    else -> "DIVE"
+                },
+                modifier = Modifier.width(if (correcting) 112.dp else 88.dp),
                 enabled = !busy && input.isNotBlank(),
-                icon = PxIcon.DIVE,
+                color = if (correcting) Gold else Cyan,
+                icon = if (correcting) PxIcon.SPARKLE else PxIcon.DIVE,
                 onClick = onSubmit,
             )
         }
@@ -702,7 +747,7 @@ private fun AnswerDock(
 private fun TimerRail(remaining: Int) {
     val fraction = (remaining / PromptSeconds.toFloat()).coerceIn(0f, 1f)
     val color = when {
-        remaining <= 5 -> Coral
+        remaining <= 3 -> Coral
         remaining <= 10 -> Gold
         else -> Cyan
     }
@@ -731,7 +776,7 @@ private fun QuestionClock(remaining: Int, animate: Boolean) {
     val sweep by animateFloatAsState(target, tween(880, easing = LinearEasing), label = "clock-sweep")
     val color by animateColorAsState(
         when {
-            remaining <= 5 -> Coral
+            remaining <= 3 -> Coral
             remaining <= 10 -> Gold
             else -> Cyan
         },
@@ -753,7 +798,7 @@ private fun QuestionClock(remaining: Int, animate: Boolean) {
         Modifier
             .size(54.dp)
             .graphicsLayer {
-                val s = if (remaining <= 5) beat else 1f
+                val s = if (remaining <= 3) beat else 1f
                 scaleX = s
                 scaleY = s
             }
@@ -772,7 +817,7 @@ private fun QuestionClock(remaining: Int, animate: Boolean) {
                 size = Size(size.width - inset * 2, size.height - inset * 2),
                 style = Stroke(stroke, cap = StrokeCap.Butt),
             )
-            if (remaining <= 5) {
+            if (remaining <= 3) {
                 drawCircle(color.copy(alpha = 0.13f), radius = size.minDimension / 2f)
             }
             drawArc(
@@ -929,131 +974,288 @@ private fun DescentScene(
     dive: DiveUi,
     reveal: RoundReveal,
     isLast: Boolean,
+    sound: Boolean,
     onNext: () -> Unit,
     onResearch: () -> Unit,
 ) {
     val color = tierColor(reveal.tier)
     val inspecting = LocalInspectionMode.current
-    var started by remember(reveal.answer, reveal.points) { mutableStateOf(inspecting) }
-    LaunchedEffect(reveal.answer, reveal.points) { started = true }
-    val animatedProgress by animateFloatAsState(
-        if (started) 1f else 0f,
-        tween(1100, easing = FastOutSlowInEasing),
-        label = "whale-descent",
-    )
-    // Compose previews and screenshot tests need the finished descent, not frame zero.
-    val progress = if (inspecting) 1f else animatedProgress
-    // A real plunge: deep answers visibly travel farther than shallow ones.
-    val travel = (18f + reveal.points * 0.9f).coerceAtMost(112f)
-    val scroll = rememberScrollState()
-    Column(
-        Modifier
-            .fillMaxSize()
-            .verticalScroll(scroll)
-            .padding(horizontal = 14.dp),
-    ) {
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .height(214.dp),
-        ) {
-            Canvas(Modifier.fillMaxSize()) {
-                // Water column bands give the fall a sense of speed and depth.
-                for (i in 0..5) {
-                    val y = size.height * (i / 6f) + (progress * 26f)
-                    drawRect(
-                        color.copy(alpha = 0.035f + i * 0.008f),
-                        Offset(0f, y),
-                        Size(size.width, size.height / 12f),
-                    )
-                    drawRect(
-                        color.copy(alpha = 0.15f),
-                        Offset(size.width * 0.12f, y),
-                        Size(size.width * 0.76f, 1.2f),
-                    )
-                }
-                // Surface waves, seen from below.
-                for (i in 0..2) {
-                    val path = androidx.compose.ui.graphics.Path()
-                    val y0 = 6f + i * 6f
-                    path.moveTo(0f, y0)
-                    var x = 0f
-                    while (x <= size.width) {
-                        path.lineTo(x, y0 + kotlin.math.sin(x / size.width * 6.28f + progress * 3f + i) * 2.6f)
-                        x += 8f
-                    }
-                    drawPath(path, Cyan.copy(alpha = 0.17f - i * 0.04f), style = Stroke(1.4f))
-                }
-                // Light shafts narrow as the camera follows the whale down.
-                for (i in 0..2) {
-                    val x = size.width * (0.22f + i * 0.28f)
-                    val path = androidx.compose.ui.graphics.Path().apply {
-                        moveTo(x, 0f)
-                        lineTo(x + 20f, 0f)
-                        lineTo(x + 68f + progress * 18f, size.height * (0.55f + i * 0.1f))
-                        lineTo(x + 8f, size.height * (0.55f + i * 0.1f))
-                        close()
-                    }
-                    drawPath(path, Cyan.copy(alpha = 0.05f))
-                }
-                // Tiny fish scatter away from the passing whale.
-                for (i in 0..5) {
-                    val fx = ((i * 0.177f + progress * 0.42f) % 1f) * size.width
-                    val fy = size.height * (0.18f + (i % 3) * 0.19f) + kotlin.math.sin(progress * 6f + i) * 4f
-                    val u = 1.4f
-                    drawRect(Cyan.copy(alpha = 0.22f), Offset(fx, fy), Size(12f * u, 4f * u))
-                    drawRect(Cyan.copy(alpha = 0.22f), Offset(fx - 5f * u, fy - 2f * u), Size(5f * u, 8f * u))
-                }
-                val cx = size.width / 2f
-                for (i in 0..8) {
-                    val p = (progress - i * 0.055f).coerceIn(0f, 1f)
-                    drawCircle(
-                        color.copy(alpha = (1f - p) * 0.3f),
-                        radius = 2f + i * 1.2f,
-                        center = Offset(
-                            cx + (if (i % 2 == 0) -1 else 1) * (12f + i * 4.4f),
-                            size.height * 0.28f + travel.dp.toPx() * p - i * 4.5f,
-                        ),
-                    )
-                }
-            }
-            WhaleArt(
-                stage = (2 + reveal.tier / 2).coerceIn(2, 5),
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .offset(y = ((progress * travel) - 32f).dp)
-                    .size(108.dp)
-                    .graphicsLayer {
-                        rotationZ = (progress - 0.5f) * 10f
-                        scaleX = 1f + progress * 0.06f
-                        scaleY = 1f + progress * 0.06f
-                    },
-                animate = true,
-                tint = if (reveal.tier >= 5) Gold else Cyan,
+    var arrived by remember(reveal.answer, reveal.points) { mutableStateOf(inspecting) }
+    val duration = when {
+        reveal.points <= 0 -> 900
+        reveal.tier >= 6 -> 4_600
+        reveal.tier == 5 -> 4_300
+        reveal.tier == 4 -> 3_400
+        reveal.tier == 2 -> 3_000
+        reveal.tier == 1 -> 3_400
+        else -> 3_000
+    }
+    val fromDepth = ((dive.points - reveal.points) * 10).coerceAtLeast(0)
+    val toDepth = (dive.points * 10).coerceAtLeast(fromDepth)
+    LaunchedEffect(reveal.answer, reveal.points) {
+        if (!inspecting) {
+            Chiptune.sfx(Sfx.DIVE, sound)
+            kotlinx.coroutines.delay(duration.toLong() + 80L)
+            arrived = true
+            Chiptune.sfx(
+                when {
+                    reveal.timedOut -> Sfx.TIME
+                    reveal.points > 0 -> Sfx.CORRECT
+                    else -> Sfx.WRONG
+                },
+                sound,
+                reveal.tier,
             )
-            Text(
-                if (reveal.points > 0) "−" + (reveal.points * 10) + "m" else "NO GAIN",
-                style = MaterialTheme.typography.labelMedium,
-                color = if (reveal.points > 0) color else Coral,
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(end = 4.dp, bottom = 6.dp),
+        }
+    }
+    val scroll = rememberScrollState()
+    Box(Modifier.fillMaxSize()) {
+        AnimatedVisibility(
+            visible = !arrived,
+            exit = fadeOut(tween(260)),
+        ) {
+            DescentFlight(
+                reveal = reveal,
+                duration = duration,
+                color = color,
+                fromDepth = fromDepth,
+                toDepth = toDepth,
+                sound = sound,
             )
         }
         AnimatedVisibility(
-            visible = inspecting || progress > 0.42f,
-            enter = fadeIn(tween(300)) + slideInVertically(tween(360)) { it / 10 },
+            visible = arrived,
+            enter = fadeIn(tween(320)) + slideInVertically(tween(420)) { it / 8 },
         ) {
-            RevealCard(
-                dive = dive,
-                reveal = reveal,
-                color = color,
-                isLast = isLast,
-                onNext = onNext,
-                onResearch = onResearch,
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .verticalScroll(scroll)
+                    .padding(horizontal = 14.dp),
+            ) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(top = 14.dp, bottom = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    PixelIcon(tierIcon(reveal.tier), color, size = 16.dp)
+                    Spacer(Modifier.width(7.dp))
+                    Text(
+                        if (reveal.points > 0) "+" + reveal.points + " PTS  ·  " + (reveal.points * 10) + "m"
+                        else if (reveal.timedOut) "TIME  ·  NO GAIN" else "NO GAIN",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (reveal.points > 0) color else Coral,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        "DIVE " + (dive.index + 1) + " / " + dive.prompts.size,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Mist.copy(alpha = 0.7f),
+                    )
+                }
+                RevealCard(
+                    dive = dive,
+                    reveal = reveal,
+                    color = color,
+                    isLast = isLast,
+                    onNext = onNext,
+                    onResearch = onResearch,
+                )
+                Spacer(Modifier.height(22.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun DescentFlight(
+    reveal: RoundReveal,
+    duration: Int,
+    color: Color,
+    fromDepth: Int,
+    toDepth: Int,
+    sound: Boolean,
+) {
+    val inspecting = LocalInspectionMode.current
+    var started by remember(reveal.answer, reveal.points) { mutableStateOf(inspecting) }
+    LaunchedEffect(reveal.answer, reveal.points) { started = true }
+    val animated by animateFloatAsState(
+        if (started) 1f else 0f,
+        tween(duration, easing = FastOutSlowInEasing),
+        label = "whale-flight",
+    )
+    val progress = if (inspecting) 1f else animated
+    val shownDepth = (fromDepth + (toDepth - fromDepth) * progress).toInt()
+    val startFraction = 0.16f
+    val endFraction = if (reveal.points > 0) {
+        (0.36f + (toDepth / 1000f).coerceIn(0f, 1f) * 0.54f)
+    } else {
+        startFraction + 0.03f
+    }
+    LaunchedEffect(fromDepth, toDepth, duration) {
+        if (inspecting || toDepth <= fromDepth) return@LaunchedEffect
+        val marks = listOf(100, 150, 300, 600, 850, 1_000)
+        for (mark in marks) {
+            if (mark <= fromDepth || mark > toDepth) continue
+            val at = (mark - fromDepth).toFloat() / (toDepth - fromDepth)
+            kotlinx.coroutines.delay((duration * at).toLong())
+            Chiptune.sfx(Sfx.TIER, sound)
+        }
+    }
+    BoxWithConstraints(
+        Modifier
+            .fillMaxSize()
+            .padding(horizontal = 14.dp),
+    ) {
+        val maxH = maxHeight
+        val whaleY = maxH * (startFraction + (endFraction - startFraction) * progress)
+        Canvas(Modifier.fillMaxSize()) {
+            // Speed lines and water bands make the whole column feel like a fall.
+            for (i in 0..8) {
+                val y = size.height * (i / 9f) + progress * 28f
+                drawRect(
+                    Cyan.copy(alpha = 0.018f + i * 0.003f),
+                    Offset(0f, y),
+                    Size(size.width, size.height / 16f),
+                )
+            }
+            for (i in 0..5) {
+                val x = size.width * (0.12f + i * 0.17f)
+                drawRect(
+                    color.copy(alpha = 0.09f),
+                    Offset(x, size.height * 0.08f + i * 7f),
+                    Size(1.2f, size.height * 0.78f),
+                )
+            }
+            for (i in 0..11) {
+                val p = (progress * 1.5f - i * 0.045f).coerceIn(0f, 1f)
+                val x = size.width / 2f + (if (i % 2 == 0) -1 else 1) * (10f + i * 5.2f)
+                drawCircle(
+                    color.copy(alpha = (1f - p) * 0.28f),
+                    radius = 1.8f + (i % 4) * 1.4f,
+                    center = Offset(x, size.height * 0.2f + size.height * 0.55f * p - i * 3.2f),
+                )
+            }
+            // Depth rail on the right.
+            val railX = size.width - 15.dp.toPx()
+            drawLine(
+                Mist.copy(alpha = 0.16f),
+                Offset(railX, size.height * 0.12f),
+                Offset(railX, size.height * 0.84f),
+                strokeWidth = 1.4f,
+            )
+            for (i in 0..6) {
+                val y = size.height * (0.12f + i * 0.12f)
+                drawLine(
+                    if (i == 6) color else Mist.copy(alpha = 0.32f),
+                    Offset(railX - 5f, y),
+                    Offset(railX + 3f, y),
+                    strokeWidth = 1.4f,
+                )
+            }
+        }
+        Column(
+            Modifier
+                .fillMaxSize()
+                .padding(top = 14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(CutCornerShape(5.dp))
+                    .background(SurfaceWater.copy(alpha = 0.82f))
+                    .border(1.dp, color.copy(alpha = 0.5f), CutCornerShape(5.dp))
+                    .padding(horizontal = 11.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    reveal.answer.uppercase(),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = color,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    if (reveal.points > 0) "+" + reveal.points + " PTS" else "NO GAIN",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (reveal.points > 0) Gold else Coral,
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            Text(
+                if (reveal.points > 0) shownDepth.toString() + "m  →  " + toDepth + "m"
+                else "THE CURRENT STILLS",
+                style = MaterialTheme.typography.labelSmall,
+                color = Mist.copy(alpha = 0.75f),
+                letterSpacing = 1.2.sp,
             )
         }
-        Spacer(Modifier.height(22.dp))
+        // The live tier ladder: the answer physically passes every line it earns.
+        Column(
+            Modifier
+                .align(Alignment.CenterStart)
+                .padding(start = 2.dp, top = 70.dp),
+            verticalArrangement = Arrangement.spacedBy(9.dp),
+        ) {
+            for (tier in 1..6) {
+                val mark = when (tier) {
+                    1 -> 100
+                    2 -> 150
+                    3 -> 300
+                    4 -> 600
+                    5 -> 850
+                    else -> 1_000
+                }
+                val passed = shownDepth >= mark
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        Modifier
+                            .size(if (passed) 6.dp else 4.dp)
+                            .clip(CircleShape)
+                            .background(if (passed) tierColor(tier) else Mist.copy(alpha = 0.25f)),
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        TierNames[tier].uppercase(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (passed) tierColor(tier) else Mist.copy(alpha = 0.28f),
+                        fontSize = 8.sp,
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        mark.toString(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (passed) tierColor(tier).copy(alpha = 0.8f) else Mist.copy(alpha = 0.22f),
+                        fontSize = 8.sp,
+                    )
+                }
+            }
+        }
+        WhaleArt(
+            stage = (2 + reveal.tier / 2).coerceIn(2, 5),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .offset(y = whaleY - 46.dp)
+                .size(136.dp)
+                .graphicsLayer {
+                    rotationZ = (progress - 0.5f) * 7f
+                    scaleX = 1f - progress * 0.08f
+                    scaleY = 1f - progress * 0.08f
+                },
+            animate = true,
+            tint = if (reveal.tier >= 5) Gold else Cyan,
+        )
+        Text(
+            if (reveal.points > 0) "+" + (reveal.points * 10) + "m" else "",
+            style = MaterialTheme.typography.labelSmall,
+            color = color.copy(alpha = 0.9f),
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(top = maxH * 0.84f, end = 0.dp),
+        )
     }
 }
 

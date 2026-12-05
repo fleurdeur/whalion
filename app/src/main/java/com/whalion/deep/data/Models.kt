@@ -182,6 +182,8 @@ data class DiveUi(
     val finished: Boolean = false,
     val busy: Boolean = false,
     val practiceGenre: String? = null,
+    /** A near-miss the player can confirm before it counts as a guess. */
+    val autocorrect: String? = null,
 ) {
     val current: Prompt? get() = prompts.getOrNull(index)
     val isLive: Boolean get() = prompts.any { it.live }

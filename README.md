@@ -31,7 +31,7 @@ Whalion is a free Android game built around a simple inversion: instead of askin
 
 It is an independent, whale-shaped tribute to [Krillion](https://krillion.io), with the same daily rhythm and scoring spine, rebuilt as a native Kotlin/Jetpack Compose app with no account, no ads, no purchases and no analytics.
 
-> **Not a static quiz.** Every mode — Daily, Archive, Practice, Unlimited and Party — is assembled at play time from live Wikipedia list pages, category members, Wikipedia pageview rarity, an open country atlas and World Bank population data. Every live answer is checked against the data that produced it when the network is available, then scored by how obscure the answer is. The signed offline bank is the fallback, not the ceiling. If the phone has no connection, Whalion says so and keeps playing from the signed bank.
+> **Not a static quiz.** The Daily dive starts from the day's public [Krillion](https://krillion.io) prompt set when it is reachable and mappable, then rebuilds each answer set from live Wikipedia lists, category members, pageview rarity, an open country atlas and World Bank population data. Archive, Practice, Unlimited and Party draw from the same live layer. Every live answer is checked against the data that produced it, then scored by how obscure it is. The signed offline bank is the fallback, not the ceiling. If the phone has no connection, Whalion says so and keeps playing from the signed bank.
 
 ## Why it feels different
 
@@ -39,21 +39,21 @@ It is an independent, whale-shaped tribute to [Krillion](https://krillion.io), w
   <tr>
     <td width="50%" valign="top">
       <h3>Questions that are made for today</h3>
-      <p>The daily set draws broad, Krillion-shaped prompts from a live rotation: coffee drinks, cat breeds, board games, gemstones, spices, instruments, dances, film and TV libraries, programming languages and more. Each prompt starts from a curated Wikipedia list page or category, so the obvious answer is actually accepted. Unlimited draws a fresh hand each run. The app writes the prompt, ranks every answer by pageviews or population, and caches the assembled set so a day stays stable through relaunches.</p>
+      <p>The Daily dive uses Krillion's public prompt set for the day — the actual wording, not a lookalike — and maps each prompt onto a current Wikipedia list or category, so the obvious answer is actually accepted. Archive, Practice and Unlimited draw broad prompts from the same live rotation: coffee drinks, cat breeds, board games, gemstones, spices, instruments, dances, film and TV libraries, programming languages and more. Every answer set is ranked by pageviews or population and cached so a day stays stable through relaunches.</p>
     </td>
     <td width="50%" valign="top">
       <h3>Answers that are checked, not guessed</h3>
-      <p>Typed answers go through the same live set first. Alternate spellings are resolved through Wikipedia redirects; country answers are matched against the live country atlas and the same World Bank population data used to rank them. A wrong or duplicate guess is <strong>free</strong>: only the clock or PASS costs a heart. If the live check cannot reach the network, Whalion says so and does not touch a heart.</p>
+      <p>Typed answers go through the live set first. Alternate spellings are resolved through Wikipedia redirects; an answer outside the list is accepted when its Wikipedia description genuinely fits the prompt; country answers are matched against the live country atlas. A near miss is offered as an <strong>autocorrect</strong> that the player confirms with DIVE, never silently substituted. A wrong or duplicate guess is <strong>free</strong>: only the clock or PASS costs a heart. If the live check cannot reach the network, Whalion says so and does not touch a heart.</p>
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
       <h3>Score you can see</h3>
-      <p>Every point is ten metres. The whale travels down the screen by the points you just earned, the HUD fills a depth rail, and the reveal card shows the tier, the accepted answers, the gems you missed and the source.</p>
+      <p>Every point is ten metres. After an accepted answer the prompt and dock fade, the scene becomes a full-screen descent, and the whale passes live tier rungs at 100, 150, 300, 600, 850 and 1,000 m before the reveal card rises. The HUD fills a depth rail, and the card names the tier, the accepted count, the obvious answers, the gems you missed and the source.</p>
     </td>
     <td width="50%" valign="top">
       <h3>Game feel, not decoration</h3>
-      <p>Chunky pixel cards answer to touch with spring scale and shadow. Hearts crack and shake. The 25-second rail ticks audibly in the last five seconds. Chiptune dive songs are generated on the device, one per day.</p>
+      <p>Chunky pixel cards answer to touch with spring scale and shadow. Hearts crack and shake. The 25-second rail ticks audibly in the last three seconds. The soundtrack is a generated lo-fi bed — electric piano, sub bass, brushed drums and an ocean wash — with separate begin, submit, reject, tier, landing, miss and surface cues. One song per day, all synthesized on the device.</p>
     </td>
   </tr>
 </table>
@@ -62,9 +62,11 @@ It is an independent, whale-shaped tribute to [Krillion](https://krillion.io), w
 
 Whalion is online-first without being hostile to a new player.
 
-- **Every mode asks live questions.** Daily, Archive, Practice, Unlimited and Party all use the same live builder. There is no "beginner mode" that quietly drops back to a tiny static pack.
+- **Daily is Krillion's real prompt set.** When the public feed answers and all seven prompts can be mapped, the prompts are exactly the day's prompts. Whalion supplies the accepted answers from live data rather than a hand-written bank. If the feed is unavailable or a prompt has no mapping yet, the generated daily set takes over.
+- **Every mode asks live questions.** Daily, Archive, Practice, Unlimited and Party all use the live builder. There is no "beginner mode" that quietly drops back to a tiny static pack.
 - **The prompt is broad; the answers are common.** Prompts look like *Name a board game*, *Name a coffee drink* or *Name an HBO original series* — not a clue about an obscure entity. The answer set comes from the corresponding Wikipedia list, so *Catan*, *Latte* and *The Sopranos* are accepted.
-- **Obvious answers are first-class.** Screens, aliases and redirects are normalised before comparison. A disambiguated list entry such as *Tango (dance)* also accepts *Tango*.
+- **Obvious answers are first-class.** Screens, aliases and redirects are normalised before comparison. A disambiguated list entry such as *Tango (dance)* also accepts *Tango*. Wikipedia descriptions broaden acceptance when a valid answer is missing from the list but genuinely fits the prompt.
+- **Near misses ask before they act.** If a guess is one or two letters away from a canonical answer, the field fills with the correction and the DIVE button becomes **CONFIRM**. The player can accept it or edit; nothing is silently rewritten.
 - **Curated safety seeds close the gaps.** Public list pages are imperfect. A small, hand-checked seed sits beside the live list for flowers, trees and writing systems, so *Rose*, *Oak* and *Latin alphabet* cannot fall through a missing list entry.
 - **Offline is a fallback, not the product.** If the phone has no usable connection, the app says so, serves the signed offline bank and does not pretend a live check happened. When the connection returns, the next dive is live again.
 - **No rate-limit punishment.** List, category and pageview requests are sent in small batches. A throttled request is treated as unreachable, never as a wrong answer.
@@ -89,9 +91,9 @@ Whalion is online-first without being hostile to a new player.
 ## The dive
 
 - **Seven prompts a day**, refreshed at **00:00 America/New_York**. A perfect day is **7,000 m**.
-- **25 seconds per prompt.** The clock is visible, audible in the last five seconds, and survives the answer check.
-- **Three hearts.** A wrong answer and a duplicate are free — keep trying. A **PASS** or an empty clock costs one heart. Three lost hearts end the dive.
-- **Six tiers**, anchored near the third most common valid answer:
+- **25 seconds per prompt.** The clock is visible, audible in the last three seconds, and survives the answer check.
+- **Three hearts.** A wrong answer and a duplicate are free — keep trying. A near miss is a confirmable autocorrect, not a strike. A **PASS** or an empty clock costs one heart. Three lost hearts end the dive.
+- **Six tiers**, ranked from live prominence and rarity:
 
   | Tier | Points | Depth |
   | --- | ---: | ---: |
@@ -102,7 +104,7 @@ Whalion is online-first without being hostile to a new player.
   | Deep Cut | 85 | 850 m |
   | One in a Whalion | 100 | 1,000 m |
 
-- After every answer, the box and question fade out, the whale dives by exactly the points earned, and the reveal card rises with the accepted count, obvious answers, gems and a source link. The next question then fades back in.
+- After every answer, the box and question fade out. The whale makes a full-screen descent for the tier: 3.4 s for Plankton, 3.0 s for Too Clever and Schooler, 3.4 s for Rare, 4.3 s for Deep Cut and 4.6 s for One in a Whalion. It passes each depth rung it earns, with a tier chime on the crossing, then the reveal card rises with the accepted count, obvious answers, gems and a source link. A miss settles in 0.9 s.
 - A lost heart reveals the answer instead of hiding it. A perfect dive is seven accepted prompts with no hearts lost.
 
 ## Modes
@@ -125,7 +127,7 @@ Every mode is free. There is no energy system, no locked region and no paid answ
              │  pageviews · country atlas   │
              │  World Bank population       │
              └──────────────┬───────────────┘
-                            │ throttled batches, 16 s ceiling
+                            │ throttled batches, bounded calls
                             ▼
   ┌───────────────┐   ┌──────────────┐   ┌────────────────┐
   │ live question │──▶│ tier ranking │──▶│ prompt + answer │
@@ -139,9 +141,9 @@ Every mode is free. There is no energy system, no locked region and no paid answ
   └───────────────┘                        └────────────────┘
 ```
 
-- **Question generation.** `LiveQuestions.kt` rotates through broad category prompts. For each one it reads a curated Wikipedia `List of …` page (or a direct category when that is the better source), turns the linked titles into accepted answers, and samples Wikipedia pageviews over 30 days to rank them. Country prompts are built from the open country atlas and ranked by World Bank population, constrained by region, language, currency, landlocked status or capital letter. Requests are throttled in small batches so a first dive stays clear of Wikimedia rate limits.
-- **Answer checking.** A direct answer is matched locally against the generated aliases, including the base title from a disambiguated link. An unknown spelling is resolved through the Wikipedia redirect API; an unknown country is matched against the current country atlas. If a live check cannot reach the network, the game returns an `unreachable` verdict and explicitly does not take a heart.
-- **Stable dailies.** The assembled daily set is cached for 18 hours, so the same day is consistent across relaunches. A cached country list keeps offline generation cheap.
+- **Question generation.** The Daily builder reads `https://krillion.io/api/today`, verifies the seven prompt texts, classifies each one (coffee and tea, cities with a starting letter, animated villains, wind instruments, board games, currencies, ice-cream brands) and loads the matching Wikipedia lists. Other modes rotate through broad category prompts. Each list page (or direct category when that is the better source) becomes accepted answers; Wikipedia pageviews over 30 days rank them. Country prompts are built from the open country atlas and ranked by World Bank population. Requests are throttled in small batches so a first dive stays clear of Wikimedia rate limits.
+- **Answer checking.** A direct answer is matched locally against the generated aliases, including the base title from a disambiguated link. An unknown spelling is resolved through the Wikipedia redirect API. If the page description fits the prompt's keyword set, the answer is accepted as a semantic hit; otherwise a close canonical spelling is offered for confirmation. An unknown country is matched against the current country atlas. If a live check cannot reach the network, the game returns an `unreachable` verdict and explicitly does not take a heart.
+- **Stable dailies.** The assembled daily set is cached for 18 hours, so the same day is consistent across relaunches. A cached country list keeps offline generation cheap. The Krillion feed itself is never cached past the day.
 - **Offline integrity.** The bundled content is a prebuilt SQLite database. Answer text is encrypted per prompt with AES-GCM; guesses are checked against salted SHA-256 hashes; the manifest is HMAC-signed and verified before play. The app never ships a plaintext answer list.
 - **No server.** There is no Whalion backend. The live layer reads public Wikimedia, jsDelivr and World Bank endpoints directly; party rooms stay on the local network.
 
@@ -168,7 +170,7 @@ python tools/pipeline/build_library.py   # offline research articles
 
 | Build | Architecture | File |
 | --- | --- | --- |
-| Universal | `arm64-v8a` + `armeabi-v7a` (plus x86 emulators) | `whalion-universal-release.apk` |
+| Universal | `arm64-v8a`, `armeabi-v7a` (+ x86 emulator libs) | `whalion-universal-release.apk` |
 | Modern phones | `arm64-v8a` | `whalion-arm64-v8a-release.apk` |
 | Older phones | `armeabi-v7a` | `whalion-armeabi-v7a-release.apk` |
 
@@ -230,13 +232,14 @@ Unit tests:
 - The content update endpoint is intentionally unset. The app verifies the bundled signed content; the signed delta install path exists for a future hosted feed.
 - Rankings, leagues, friend graphs and cloud sync are not present by design.
 - UI copy and bundled prompts are English. The live layer follows English Wikipedia.
-- Live questions depend on public Wikipedia, jsDelivr and World Bank availability. The offline fallback is deliberate, not an afterthought.
+- Live questions depend on public Wikipedia, jsDelivr and World Bank availability. The Krillion daily feed is best-effort: if it is missing or the prompt cannot be mapped, the generated daily set is used. The offline fallback is deliberate, not an afterthought.
+- The semantic acceptance layer is intentionally generous. If a Wikipedia description is broad enough to fit the prompt, the answer counts; a rare false positive is preferable to telling a player who knew the answer that they were wrong.
 - Whalion is an independent tribute to Krillion and is not affiliated with it. Krillion and its marks belong to their respective owners.
 
 ## Credits
 
 - **Design and code:** [fleurdeur](https://github.com/fleurdeur)
-- **Daily format inspiration:** [Krillion](https://krillion.io)
+- **Daily prompts and format inspiration:** [Krillion](https://krillion.io)
 - **Live data:** [Wikimedia](https://www.wikimedia.org/), [Wikipedia](https://www.wikipedia.org/), [mledoze/countries](https://github.com/mledoze/countries), [World Bank](https://data.worldbank.org/)
 - **Type:** Press Start 2P, OpenDyslexic
 

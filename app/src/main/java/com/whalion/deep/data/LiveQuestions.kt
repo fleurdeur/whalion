@@ -65,10 +65,17 @@ data class LiveQuestion(
     val sourceUrl: String = "",
     val constraint: CountryConstraint? = null,
     val fetchedAt: Long = 0L,
+    /** Short Wikipedia descriptions that prove a page fits this prompt. */
+    val keywords: List<String> = emptyList(),
 )
 
 /** The answer check, with a third state for a live lookup that never reached the network. */
-data class LiveVerdict(val hit: AnswerHit?, val unreachable: Boolean = false)
+data class LiveVerdict(
+    val hit: AnswerHit?,
+    val unreachable: Boolean = false,
+    /** A nearby canonical answer. The UI asks the player to confirm it. */
+    val correction: String? = null,
+)
 
 @Serializable
 private data class Country(
@@ -258,6 +265,42 @@ private val CategoryPrompts = listOf(
 )
 
 /**
+ * Wikipedia's short description is a cheap, reliable membership test. If a page
+ * calls itself a "board game" or a "coffee drink", it belongs in the prompt even
+ * when the list page forgot to link it.
+ */
+private val CategoryKeywords = mapOf(
+    "Coffee drinks" to listOf("coffee", "espresso", "latte", "cappuccino"),
+    "Cat breeds" to listOf("cat breed", "breed of cat"),
+    "Board games" to listOf("board game", "tabletop game"),
+    "Gemstones" to listOf("gemstone"),
+    "Spices" to listOf("spice", "herb", "condiment", "seasoning"),
+    "Ice cream brands" to listOf("ice cream", "frozen yogurt", "frozen dessert"),
+    "Chemical elements" to listOf("chemical element"),
+    "DreamWorks Animation films" to listOf("dreamworks"),
+    "Music genres" to listOf("music genre", "genre of music", "style of music"),
+    "Flowers" to listOf("flower", "flowering plant"),
+    "Trees" to listOf("tree", "shrub"),
+    "Vegetables" to listOf("vegetable"),
+    "Musical instruments" to listOf("musical instrument", "instrument"),
+    "Tops (clothing)" to listOf("top"),
+    "Pasta" to listOf("pasta", "noodle"),
+    "Fairy tales" to listOf("fairy tale", "folklore", "folk tale"),
+    "Dances" to listOf("dance", "dance style"),
+    "Art movements" to listOf("art movement", "art style"),
+    "Anime series" to listOf("anime"),
+    "Writing systems" to listOf("writing system", "alphabet", "syllabary", "logography", "abjad", "abugida"),
+    "Ball games" to listOf("ball game", "ball sport"),
+    "Historical eras" to listOf("historical era", "historical period", "period of history", "era"),
+    "American YouTubers" to listOf("youtuber", "internet personality"),
+    "Social networking services" to listOf("social network", "social media", "social networking service"),
+    "Video game franchises" to listOf("video game series", "video game franchise"),
+    "HBO original programming" to emptyList<String>(),
+    "Netflix original programming" to emptyList<String>(),
+    "Programming languages" to listOf("programming language"),
+);
+
+/**
  * The living side of Whalion.
  *
  * Questions are assembled from public, real-world data (Wikimedia's On This Day
@@ -292,9 +335,240 @@ class LiveQuestionRepository(private val context: Context) {
         caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
     }.getOrDefault(false)
 
+    /**
+     * The real daily dive. Krillion's public feed changes every day; each prompt
+     * is paired with a live Wikipedia list, so the wording is authentic while
+     * the accepted answers stay far broader than a hand-written bank. If the
+     * feed or a list is unavailable, [buildDaily] remains the fallback.
+     */
+    suspend fun buildKrillionDaily(day: Int): List<LiveQuestion> = withContext(Dispatchers.IO) {
+        val cache = File(context.filesDir, "live_krillion_v1_$day.json")
+        if (cache.exists() && System.currentTimeMillis() - cache.lastModified() < 18L * 60 * 60 * 1000) {
+            runCatching { json.decodeFromString<List<LiveQuestion>>(cache.readText()) }
+                .getOrNull()?.takeIf { it.size == 7 }?.let { return@withContext it }
+        }
+        if (!isOnline()) return@withContext emptyList()
+        val texts = withTimeoutOrNull(5_000) { fetchKrillionToday() }.orEmpty()
+        if (texts.size != 7) return@withContext emptyList()
+        val built = withTimeoutOrNull(24_000) {
+            supervisorScope {
+                val jobs = texts.mapIndexed { index, text ->
+                    async {
+                        val plan = dailyPlan(text) ?: return@async null
+                        dailyQuestion(plan, index, day)
+                    }
+                }
+                val questions = jobs.awaitAll().filterNotNull()
+                if (questions.size == 7) enrich(questions) else emptyList()
+            }
+        }.orEmpty()
+        if (built.size == 7) {
+            runCatching { cache.writeText(json.encodeToString(built)) }
+            lastBuildNote = "Today's dive uses Krillion's live prompts and Wikipedia's current answers"
+        }
+        built
+    }
+
+    private suspend fun fetchKrillionToday(): List<String> = runCatching {
+        val body = get("https://krillion.io/api/today") ?: return@runCatching emptyList()
+        val root = Json.parseToJsonElement(body).jsonObject
+        root["prompts"]?.jsonArray?.mapNotNull { (it as? JsonObject)?.str("text") }.orEmpty()
+    }.getOrDefault(emptyList())
+
+    private data class DailyPlan(
+        val text: String,
+        val genre: String,
+        val pages: List<String>,
+        val seeds: List<String>,
+        val keywords: List<String>,
+        val startLetter: Char? = null,
+        val requireCity: Boolean = false,
+        val block: Set<String> = emptySet(),
+    )
+
+    private fun dailyPlan(text: String): DailyPlan? {
+        val lower = text.lowercase(Locale.ROOT)
+        val letter = Regex("(?:starts|begins|starting|beginning) with (?:the letter )?['\"]?([a-z])")
+            .find(lower)?.groupValues?.getOrNull(1)?.firstOrNull()
+        fun has(vararg words: String): Boolean = words.any { word ->
+            Regex("\\b" + Regex.escape(word) + "\\b").containsMatchIn(lower)
+        }
+        return when {
+            has("coffee", "tea") -> DailyPlan(
+                text, "food", listOf("List of coffee drinks"),
+                listOf(
+                    "Espresso", "Latte", "Cappuccino", "Americano", "Mocha", "Macchiato",
+                    "Flat white", "Cold brew", "Green tea", "Black tea", "Earl Grey", "Chai",
+                    "Matcha", "Oolong", "Chamomile", "Peppermint tea", "Rooibos", "Jasmine tea",
+                    "Assam tea", "Darjeeling tea", "English breakfast tea", "Sencha", "Pu-erh tea",
+                    "White tea", "Yellow tea", "Herbal tea", "Bubble tea", "Iced tea", "Masala chai",
+                    "Gyokuro", "Hojicha", "Cortado", "Ristretto", "Affogato", "Irish coffee",
+                ),
+                listOf("coffee", "tea", "drink", "beverage"),
+            )
+            has("city", "town") -> DailyPlan(
+                text, "geo", listOf("List of largest cities"),
+                listOf(
+                    "Madrid", "Mumbai", "Moscow", "Mexico City", "Miami", "Milan", "Manila",
+                    "Melbourne", "Montreal", "Munich", "Marseille", "Minneapolis", "Manchester",
+                    "Marrakesh", "Medellín", "Mombasa", "Münster", "Málaga", "Mecca", "Minsk",
+                    "Maseru", "Maputo", "Malé", "Muscat", "Manama", "Mogadishu", "Monrovia",
+                    "Mbabane", "Moroni", "Mbandaka", "Maracaibo", "Mendoza", "Merida",
+                ),
+                listOf("city", "town", "capital", "municipality"),
+                startLetter = letter,
+                requireCity = true,
+                block = setOf("metropolitan", "megacity", "metropolis", "municipality", "megalopolis"),
+            )
+            has("villain", "antagonist") -> DailyPlan(
+                text, "movies", listOf("List of Disney villain characters"),
+                listOf(
+                    "Scar", "Jafar", "Ursula", "Maleficent", "Gaston", "Hades", "Cruella de Vil",
+                    "Captain Hook", "Syndrome", "Lotso", "Randall Boggs", "Hopper", "Tai Lung",
+                    "Lord Farquaad", "Pitch Black", "Megamind", "Vector", "President Business",
+                    "Kingpin", "Green Goblin", "The Joker", "Voldemort", "Darth Vader",
+                ),
+                listOf("villain", "antagonist", "supervillain"),
+            )
+            has("blow", "wind instrument") -> DailyPlan(
+                text, "music", listOf("List of woodwind instruments"),
+                listOf(
+                    "Trumpet", "Trombone", "French horn", "Tuba", "Flute", "Clarinet", "Oboe",
+                    "Bassoon", "Saxophone", "Recorder", "Harmonica", "Bagpipes", "Piccolo",
+                    "Euphonium", "Cornet", "Didgeridoo", "Pan flute", "English horn", "Sousaphone",
+                    "Flugelhorn", "Bass clarinet", "Contrabassoon", "Alto saxophone", "Tenor saxophone",
+                    "Baritone saxophone", "Soprano saxophone", "Ocarina", "Tin whistle", "Shakuhachi",
+                    "Bansuri", "Ney", "Duduk", "Melodica", "Uilleann pipes",
+                ),
+                listOf("wind instrument", "woodwind", "brass"),
+            )
+            has("board game", "tabletop") -> DailyPlan(
+                text, "games", listOf("List of board games"),
+                listOf(
+                    "Monopoly", "Scrabble", "Chess", "Checkers", "Catan", "Ticket to Ride",
+                    "Risk", "Clue", "Sorry!", "Pandemic", "Carcassonne", "Azul", "Wingspan",
+                    "Codenames", "Settlers of Catan", "Trivial Pursuit", "Backgammon", "Go",
+                ),
+                listOf("board game", "tabletop game"),
+            )
+            has("currency") -> DailyPlan(
+                text, "geo", listOf("List of circulating currencies"),
+                listOf("Euro", "Pound sterling", "Swiss franc", "Japanese yen", "Chinese yuan",
+                    "Indian rupee", "South Korean won", "Turkish lira", "Russian ruble",
+                    "Swedish krona", "Norwegian krone", "Danish krone", "Polish złoty",
+                    "Czech koruna", "Hungarian forint", "Thai baht", "Singapore dollar"),
+                listOf("currency", "unit of currency"),
+            )
+            has("ice cream", "frozen yogurt") -> DailyPlan(
+                text, "food", listOf("List of ice cream brands", "List of frozen dessert brands"),
+                listOf("Ben & Jerry's", "Häagen-Dazs", "Baskin-Robbins", "Magnum", "Dove",
+                    "Blue Bell", "Tillamook", "Breyers", "Dreyer's", "Edy's", "Klondike",
+                    "Yasso", "Halo Top", "Talenti", "Friendly's", "Carvel", "Dairy Queen"),
+                listOf("ice cream", "frozen yogurt", "frozen dessert"),
+            )
+            else -> null
+        }
+    }
+
+    /**
+     * A "largest cities" table links countries, concepts and agencies as well
+     * as cities. Keep only pages whose live description identifies a city or
+     * town, so "Mexico" cannot pass a "starts with M" city prompt.
+     */
+    private suspend fun cityTitles(titles: List<String>): List<String> {
+        if (titles.isEmpty()) return emptyList()
+        val out = LinkedHashSet<String>()
+        for (chunk in titles.chunked(40)) {
+            val encoded = URLEncoder.encode(chunk.joinToString("|"), "UTF-8")
+            val body = get("https://en.wikipedia.org/w/api.php?action=query&prop=description" +
+                "&redirects=1&titles=$encoded&format=json&formatversion=2") ?: continue
+            val pages = runCatching {
+                Json.parseToJsonElement(body).jsonObject.obj("query")?.get("pages")?.jsonArray
+            }.getOrNull() ?: continue
+            for (element in pages) {
+                val page = element as? JsonObject ?: continue
+                val title = page.str("title") ?: continue
+                val description = page.str("description")?.lowercase(Locale.ROOT).orEmpty()
+                val cityLike = description.startsWith("capital") ||
+                    description.startsWith("city") ||
+                    description.startsWith("town") ||
+                    description.startsWith("municipality") ||
+                    description.contains("capital city") ||
+                    description.contains("city in") ||
+                    description.contains("town in")
+                if (cityLike) out += title
+            }
+        }
+        return out.toList()
+    }
+
+    private suspend fun dailyQuestion(plan: DailyPlan, index: Int, day: Int): LiveQuestion? {
+        val synthetic = CategoryPrompt(
+            category = "Krillion daily " + (index + 1),
+            text = plan.text,
+            genreId = plan.genre,
+            block = plan.block,
+            seed = plan.seeds,
+        )
+        val titles = LinkedHashSet<String>()
+        plan.pages.forEach { page -> titles.addAll(fetchListLinks(page, synthetic)) }
+        titles.addAll(plan.seeds)
+        val letter = plan.startLetter
+        val lettered = titles
+            .filter { title -> letter == null || Normalizer.normalize(title).startsWith(letter.toString()) }
+            .filter { categoryTitleOk(synthetic, it) }
+            .distinct()
+        val filtered = if (plan.requireCity) {
+            val seeds = plan.seeds.filter { title ->
+                letter == null || Normalizer.normalize(title).startsWith(letter.toString())
+            }
+            val listed = lettered.filterNot { it in seeds }
+            (seeds + cityTitles(listed)).distinct()
+                .shuffled(Random(day * 31L + index))
+                .take(100)
+        } else {
+            lettered.shuffled(Random(day * 31L + index)).take(100)
+        }
+        if (filtered.size < 5) return null
+        val answers = filtered.map { title ->
+            val base = title.substringBefore(" (").trim().trimEnd(',', '.')
+            LiveAnswer(
+                name = base,
+                aliases = (listOf(title, base, title.replace("&", "and"), base.replace("&", "and"))
+                    .map { it.trim() }.distinct().filter { it.length >= 3 } + pluralAliases(base)).distinct(),
+                tier = 4,
+            )
+        }.distinctBy { Normalizer.normalize(it.name) }
+        val prompt = Prompt(
+            id = "krillion-daily-" + day + "-" + (index + 1),
+            genreId = plan.genre,
+            subgenre = "KRILLION DAILY",
+            text = plan.text,
+            kind = "live_category",
+            target = "",
+            hint = "Name any answer that fits. Rarer answers sink deeper.",
+            validCount = answers.size,
+            difficulty = 1,
+            isNew = true,
+            live = true,
+            source = "KRILLION DAILY",
+            sourceUrl = "https://krillion.io/",
+        )
+        return LiveQuestion(
+            id = prompt.id,
+            prompt = prompt,
+            answers = answers,
+            kind = "category",
+            source = "KRILLION DAILY",
+            sourceUrl = "https://krillion.io/",
+            fetchedAt = System.currentTimeMillis(),
+            keywords = plan.keywords,
+        )
+    }
+
     suspend fun buildDaily(day: Int): List<LiveQuestion> = withContext(Dispatchers.IO) {
         // A new cache name retires the old entity-clue generation immediately.
-        val cache = File(context.filesDir, "live_daily_v4_$day.json")
+        val cache = File(context.filesDir, "live_daily_v5_$day.json")
         if (cache.exists() && System.currentTimeMillis() - cache.lastModified() < 18L * 60 * 60 * 1000) {
             runCatching { json.decodeFromString<List<LiveQuestion>>(cache.readText()) }
                 .getOrNull()?.takeIf { it.size == 7 }?.let { return@withContext it }
@@ -442,15 +716,17 @@ class LiveQuestionRepository(private val context: Context) {
             }
             return@withContext LiveVerdict(null)
         }
-        // Categories are generous: a valid alternate spelling is resolved through
-        // Wikipedia redirects, then matched back into the live set. No obscure
-        // riddle, no "guess the article" dead end.
+        // Categories are generous. First match the generated set exactly, then
+        // resolve a typo or alternate spelling through Wikipedia. If the page's
+        // short description proves it belongs to the prompt, it counts even when
+        // the list page forgot to link it. A near miss becomes a correction the
+        // player confirms, never a silent substitution.
         if (question.kind == "category") {
             if (!isOnline()) return@withContext LiveVerdict(null, unreachable = true)
             lastNetworkFailure = false
-            val resolved = resolveWikipediaTitle(raw)
-            if (resolved != null) {
-                val canonical = Normalizer.normalize(resolved)
+            val page = wikiPage(raw)
+            if (page != null) {
+                val canonical = Normalizer.normalize(page.title)
                 val hit = question.answers.firstOrNull { answer ->
                     Normalizer.normalize(answer.name) == canonical ||
                         answer.aliases.any { Normalizer.normalize(it) == canonical }
@@ -467,8 +743,17 @@ class LiveQuestionRepository(private val context: Context) {
                         )
                     )
                 }
+                if (descriptionFits(question, page.description)) {
+                    return@withContext LiveVerdict(semanticHit(question, page.title))
+                }
             }
-            return@withContext LiveVerdict(null, unreachable = lastNetworkFailure)
+            val correction = nearestAnswer(question, raw)
+                ?: searchCorrection(question, raw)
+            return@withContext LiveVerdict(
+                hit = null,
+                unreachable = lastNetworkFailure,
+                correction = correction,
+            )
         }
         if (!isOnline()) return@withContext LiveVerdict(null, unreachable = true)
         lastNetworkFailure = false
@@ -655,8 +940,8 @@ class LiveQuestionRepository(private val context: Context) {
                     title, base,
                     title.replace("&", "and"), base.replace("&", "and"),
                     title.replace(" and ", " & "), base.replace(" and ", " & "),
-                ).map { it.trim() }.distinct().filter { it.length >= 3 }
-                answers += LiveAnswer(name = base, aliases = aliases, tier = 4)
+                ).map { it.trim() }.distinct().filter { it.length >= 3 } + pluralAliases(base)
+                answers += LiveAnswer(name = base, aliases = aliases.distinct(), tier = 4)
             }
             if (answers.size < 10) continue
             // A list page is often alphabetical. Shuffle before enrichment so a
@@ -695,6 +980,7 @@ class LiveQuestionRepository(private val context: Context) {
                 source = sourceName,
                 sourceUrl = sourceUrl,
                 fetchedAt = System.currentTimeMillis(),
+                keywords = CategoryKeywords[definition.category].orEmpty(),
             )
         }
         return out
@@ -887,6 +1173,132 @@ class LiveQuestionRepository(private val context: Context) {
         return out
     }
 
+    private data class WikiPage(val title: String, val description: String)
+
+    /**
+     * Exact title first. A search is deliberately separate: exact pages can be
+     * accepted immediately, while search results are only used to offer a
+     * correction the player must confirm.
+     */
+    private suspend fun wikiPage(raw: String): WikiPage? {
+        val q = URLEncoder.encode(raw.trim(), "UTF-8")
+        val url = "https://en.wikipedia.org/w/api.php?action=query&titles=$q" +
+            "&redirects=1&prop=description|extracts&exintro=1&explaintext=1&exsentences=2" +
+            "&format=json&formatversion=2"
+        val body = get(url) ?: return null
+        val root = runCatching { Json.parseToJsonElement(body).jsonObject }.getOrNull() ?: return null
+        val pages = root.obj("query")?.get("pages")?.jsonArray ?: return null
+        val page = pages.firstOrNull()?.jsonObject ?: return null
+        if (page["missing"] != null) return null
+        val title = page.str("title") ?: return null
+        return WikiPage(title, (page.str("description").orEmpty() + " " + page.str("extract").orEmpty()).trim())
+    }
+
+    private suspend fun searchPage(raw: String): WikiPage? {
+        val q = URLEncoder.encode(raw.trim(), "UTF-8")
+        val body = get("https://en.wikipedia.org/w/api.php?action=query&list=search" +
+            "&srsearch=$q&srlimit=1&format=json&formatversion=2") ?: return null
+        val root = runCatching { Json.parseToJsonElement(body).jsonObject }.getOrNull() ?: return null
+        val hit = root.obj("query")?.get("search")?.jsonArray?.firstOrNull()?.jsonObject ?: return null
+        val title = hit.str("title") ?: return null
+        return wikiPage(title)
+    }
+
+    private fun descriptionFits(question: LiveQuestion, description: String): Boolean {
+        if (question.keywords.isEmpty() || description.isBlank()) return false
+        val lower = description.lowercase(Locale.ROOT)
+        return question.keywords.any { keyword ->
+            if (keyword.contains(" ")) {
+                lower.contains(keyword)
+            } else {
+                Regex("\\b" + Regex.escape(keyword) + "\\b").containsMatchIn(lower)
+            }
+        }
+    }
+
+    private suspend fun semanticHit(question: LiveQuestion, title: String): AnswerHit {
+        val cleanTitle = title.substringBefore(" (").trim()
+        val views = withTimeoutOrNull(2_500) { fetchPageviews(listOf(title)) }
+            ?.get(Normalizer.normalize(title)) ?: -1L
+        val tier = entityTier(views)
+        return AnswerHit(
+            answer = cleanTitle,
+            rank = question.answers.size,
+            tier = tier,
+            points = pointsFor(tier),
+            gemFact = "Accepted from a live Wikipedia match. It genuinely fits the prompt.",
+            viaAlias = true,
+        )
+    }
+
+    /** Finds a very close canonical spelling without spending a network call. */
+    private fun nearestAnswer(question: LiveQuestion, raw: String): String? {
+        val n = Normalizer.normalize(raw)
+        if (n.length < 4) return null
+        var best = Int.MAX_VALUE
+        var name: String? = null
+        var tied = false
+        for (answer in question.answers) {
+            for (candidate in listOf(answer.name) + answer.aliases) {
+                val c = Normalizer.normalize(candidate)
+                if (c.length < 3 || c == n) continue
+                val d = distance(n, c)
+                if (d < best) {
+                    best = d
+                    name = answer.name
+                    tied = false
+                } else if (d == best && answer.name != name) {
+                    // Two equally plausible answers make the suggestion a guess.
+                    tied = true
+                }
+            }
+        }
+        val limit = when {
+            n.length <= 5 -> 1
+            n.length <= 9 -> 2
+            else -> 3
+        }
+        return name.takeIf { best in 1..limit && !tied }
+    }
+
+    /** Last-resort spelling help through Wikipedia's own search suggestions. */
+    private suspend fun searchCorrection(question: LiveQuestion, raw: String): String? {
+        val n = Normalizer.normalize(raw)
+        if (n.length < 4) return null
+        val page = searchPage(raw) ?: return null
+        if (!descriptionFits(question, page.description)) return null
+        val d = distance(n, Normalizer.normalize(page.title))
+        val limit = when {
+            n.length <= 5 -> 1
+            n.length <= 9 -> 2
+            else -> 3
+        }
+        return page.title.takeIf { d in 1..limit }
+    }
+
+    private fun distance(a: String, b: String): Int {
+        if (a == b) return 0
+        if (a.isEmpty()) return b.length
+        if (b.isEmpty()) return a.length
+        var previous = IntArray(b.length + 1) { it }
+        var current = IntArray(b.length + 1)
+        for (i in 1..a.length) {
+            current[0] = i
+            for (j in 1..b.length) {
+                val cost = if (a[i - 1] == b[j - 1]) 0 else 1
+                current[j] = minOf(
+                    current[j - 1] + 1,
+                    previous[j] + 1,
+                    previous[j - 1] + cost,
+                )
+            }
+            val swap = previous
+            previous = current
+            current = swap
+        }
+        return previous[b.length]
+    }
+
     private suspend fun resolveWikipediaTitle(raw: String): String? {
         val q = URLEncoder.encode(raw.trim(), "UTF-8")
         val body = get("https://en.wikipedia.org/w/api.php?action=query&titles=$q&redirects=1&format=json&formatversion=2") ?: return null
@@ -1067,6 +1479,23 @@ class LiveQuestionRepository(private val context: Context) {
 
     private fun pointsFor(tier: Int): Int = when (tier) {
         1 -> 10; 2 -> 15; 3 -> 30; 4 -> 60; 5 -> 85; 6 -> 100; else -> 10
+    }
+
+    /** Accept the everyday singular/plural of a list title, without mangling irregulars. */
+    private fun pluralAliases(name: String): List<String> {
+        val lower = name.lowercase(Locale.ROOT)
+        if (lower.length < 3) return emptyList()
+        val other = when {
+            lower.endsWith("ies") && lower.length > 4 -> name.dropLast(3) + "y"
+            (lower.endsWith("ches") || lower.endsWith("xes") || lower.endsWith("zes") ||
+                lower.endsWith("shes")) && lower.length > 4 -> name.dropLast(2)
+            lower.endsWith("s") && !lower.endsWith("ss") && !lower.endsWith("us") &&
+                !lower.endsWith("is") && lower.length > 3 -> name.dropLast(1)
+            lower.endsWith("y") && lower.length > 3 -> name.dropLast(1) + "ies"
+            lower.endsWith("s") || lower.endsWith("x") || lower.endsWith("ch") || lower.endsWith("sh") -> name + "es"
+            else -> name + "s"
+        }
+        return listOf(other).filter { it.length >= 3 && !it.equals(name, true) }
     }
 
     private fun cleanText(raw: String): String = raw
