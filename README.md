@@ -39,7 +39,7 @@ It is an independent, whale-shaped tribute to [Krillion](https://krillion.io), w
   <tr>
     <td width="50%" valign="top">
       <h3>Questions that are made for today</h3>
-      <p>The daily set mixes three historical events, two random encyclopedia articles and country-set prompts. Unlimited draws a fresh hand each run. The app writes the prompt, ranks every answer by pageviews or population, and keeps a cache so the same day is stable for every player.</p>
+      <p>The daily set mixes three historical events, two random encyclopedia articles and country-set prompts. Unlimited draws a fresh hand each run. The app writes the prompt, ranks every answer by pageviews or population, and caches the assembled set so a day stays stable through relaunches.</p>
     </td>
     <td width="50%" valign="top">
       <h3>Answers that are checked, not guessed</h3>

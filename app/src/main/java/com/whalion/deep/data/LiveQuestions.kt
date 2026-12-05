@@ -656,7 +656,14 @@ class LiveQuestionRepository(private val context: Context) {
             .header("Accept", "application/json")
             .build()
         client.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) null else response.body?.string()
+            if (response.isSuccessful) {
+                response.body?.string()
+            } else {
+                if (response.code == 408 || response.code == 429 || response.code >= 500) {
+                    lastNetworkFailure = true
+                }
+                null
+            }
         }
     }.onFailure { lastNetworkFailure = true }.getOrNull()
 
