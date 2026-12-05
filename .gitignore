@@ -11,5 +11,4 @@ captures/
 
 dist/
 app/content/
-tools/pipeline/content.key
 tools/pipeline/__pycache__/
