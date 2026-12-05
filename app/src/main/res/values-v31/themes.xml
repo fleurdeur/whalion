@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Whalion" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/whale_bg</item>
+        <item name="android:statusBarColor">@color/whale_bg</item>
+        <item name="android:navigationBarColor">@color/whale_bg</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:windowActionModeOverlay">true</item>
+        <item name="android:colorAccent">@color/whale_cyan</item>
+        <item name="android:windowSplashScreenBackground">@color/whale_bg</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_launcher_foreground</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">@color/whale_bg</item>
+    </style>
+</resources>

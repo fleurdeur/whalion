@@ -1,0 +1,15 @@
+.gradle/
+.kotlin/
+build/
+app/build/
+local.properties
+signing/keystore.properties
+signing/*.jks
+*.iml
+.idea/
+captures/
+
+dist/
+app/content/
+tools/pipeline/content.key
+tools/pipeline/__pycache__/

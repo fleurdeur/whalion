@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="whale_bg">#06121F</color>
+    <color name="whale_surface">#0B2033</color>
+    <color name="whale_cyan">#4FE3D0</color>
+    <color name="whale_gold">#E8C46A</color>
+    <color name="whale_cream">#F2E8D5</color>
+    <color name="whale_blue">#3D9BE9</color>
+    <color name="whale_coral">#E86B5B</color>
+    <color name="white">#FFFFFFFF</color>
+    <color name="black">#FF000000</color>
+</resources>
