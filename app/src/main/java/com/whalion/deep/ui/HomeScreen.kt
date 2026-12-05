@@ -538,14 +538,14 @@ private fun DailyCard(
             )
             Spacer(Modifier.height(6.dp))
             Text(
-                if (done) "You touched " + meters(record?.depth ?: 0) + " today." else "Seven prompts. Three strikes. One ocean.",
+                if (done) "You touched " + meters(record?.depth ?: 0) + " today." else "Seven prompts. Three lives. One live ocean.",
                 style = MaterialTheme.typography.titleMedium,
                 color = Cream,
             )
             Spacer(Modifier.height(6.dp))
             Text(
-                if (done) "Dive again to push deeper — your best depth is kept. Twenty-eight hours of whales are charted and waiting."
-                else "Name valid answers. The more obscure the answer, the deeper you go. One point is ten metres.",
+                if (done) "Dive again to push deeper — your best depth is kept. New live water is waiting."
+                else "Every prompt draws from live Wikipedia lists and the open country atlas. Obscure answers dive deeper. One point is ten metres.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = Mist,
             )
@@ -554,7 +554,7 @@ private fun DailyCard(
                 if (done) {
                     Column(Modifier.weight(1f)) {
                         Text("BEST TODAY · " + meters(record?.depth ?: 0), style = MaterialTheme.typography.labelMedium, color = SeaGreen)
-                        Text("Strike-free: " + if (record?.strikes == 0) "yes" else "no", style = MaterialTheme.typography.labelSmall, color = Mist)
+                        Text("Hearts lost: " + (record?.strikes ?: 0), style = MaterialTheme.typography.labelSmall, color = Mist)
                     }
                 } else {
                     Column(Modifier.weight(1f)) {
@@ -603,10 +603,17 @@ private fun PersonalNote(personalization: Personalization, onPractice: (String) 
         fill = DeepWater,
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            EmojiTile("🧠", Gold)
+            Box(
+                Modifier
+                    .size(46.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Gold.copy(alpha = 0.14f))
+                    .border(1.dp, Gold.copy(alpha = 0.4f), RoundedCornerShape(12.dp)),
+                contentAlignment = Alignment.Center,
+            ) { PixelIcon(PxIcon.SPARKLE, Gold, size = 25.dp) }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text("QUELLED FOR YOU", style = MaterialTheme.typography.labelSmall, color = Gold)
+                Text("PICKED FOR YOU", style = MaterialTheme.typography.labelSmall, color = Gold)
                 Text(
                     personalization.note ?: "Practice a quieter region.",
                     style = MaterialTheme.typography.bodySmall,

@@ -199,9 +199,11 @@ class WhaleViewModel(app: Application) : AndroidViewModel(app) {
         if (!_state.value.ready) return
         viewModelScope.launch {
             _dive.value = DiveUi(mode = mode, dayIndex = day, busy = true, practiceGenre = genreId)
+            // Every mode is online-first. The static library is now a lifeboat for
+            // planes, tunnels and dead Wi-Fi, not the default ocean.
             val wantsLive = _state.value.ready &&
                 repository.profile.value.settings.liveQuestions &&
-                (mode == DiveMode.DAILY || mode == DiveMode.UNLIMITED)
+                liveRepo.isOnline()
             val (prompts, liveSet) = withContext(Dispatchers.IO) {
                 val staticPrompts = run {
                     val ids = when (mode) {
@@ -216,15 +218,17 @@ class WhaleViewModel(app: Application) : AndroidViewModel(app) {
                 var live: List<LiveQuestion> = emptyList()
                 if (wantsLive) {
                     live = runCatching {
-                        if (mode == DiveMode.DAILY) liveRepo.buildDaily(day)
-                        else liveRepo.buildUnlimited(System.nanoTime())
+                        when (mode) {
+                            DiveMode.DAILY, DiveMode.ARCHIVE -> liveRepo.buildDaily(day)
+                            DiveMode.PRACTICE -> liveRepo.buildPractice(genreId ?: "", System.nanoTime())
+                            else -> liveRepo.buildUnlimited(System.nanoTime(), recentUnlimited)
+                        }
                     }.getOrDefault(emptyList())
                 }
-                val chosen = when {
-                    live.size >= 7 -> live.take(7).map { it.prompt }
-                    (mode == DiveMode.DAILY || mode == DiveMode.UNLIMITED) && live.isNotEmpty() ->
-                        (live.map { it.prompt } + staticPrompts).distinctBy { it.id }.take(7)
-                    else -> staticPrompts
+                val chosen = if (live.isNotEmpty()) {
+                    (live.map { it.prompt } + staticPrompts).distinctBy { it.id }.take(7)
+                } else {
+                    staticPrompts
                 }
                 chosen to live
             }
@@ -279,13 +283,12 @@ class WhaleViewModel(app: Application) : AndroidViewModel(app) {
             _dive.value = d.copy(busy = true, message = null)
             val live = liveQuestions[prompt.id]
             if (seenAnswers.contains(norm)) {
-                val strikes = d.strikes + 1
-                val message = "You already said that this dive. Strike."
-                _dive.value = if (strikes >= 3) {
-                    missReveal(d, prompt, live, message)
-                } else {
-                    d.copy(busy = false, strikes = strikes, guesses = d.guesses + 1, message = message, messageKind = 1)
-                }
+                _dive.value = d.copy(
+                    busy = false,
+                    guesses = d.guesses + 1,
+                    message = "Already called. Try a different answer — no heart lost.",
+                    messageKind = 3,
+                )
                 return@launch
             }
             val verdict = withContext(Dispatchers.IO) {
@@ -302,13 +305,15 @@ class WhaleViewModel(app: Application) : AndroidViewModel(app) {
             }
             val hit = verdict.hit
             if (hit == null) {
-                val strikes = d.strikes + 1
-                val message = if (strikes >= 3) "Out of strikes. The dive ends here." else "Not in this shoal. Strike."
-                _dive.value = if (strikes >= 3) {
-                    missReveal(d, prompt, live, message)
-                } else {
-                    d.copy(busy = false, strikes = strikes, guesses = d.guesses + 1, message = message, messageKind = 1)
-                }
+                // Krillion lets you keep trying until the fuse burns out. Hearts
+                // punish the clock, not curiosity, so a beginner can explore.
+                _dive.value = d.copy(
+                    busy = false,
+                    guesses = d.guesses + 1,
+                    message = if (live != null) "Not in the live set. Try another — no heart lost."
+                    else "Not quite. Try another — no heart lost.",
+                    messageKind = 3,
+                )
                 return@launch
             }
             seenAnswers.add(norm)
@@ -568,9 +573,18 @@ class WhaleViewModel(app: Application) : AndroidViewModel(app) {
     fun startParty() {
         val current = _party.value ?: return
         viewModelScope.launch {
-            val prompts = withContext(Dispatchers.IO) {
-                content.randomPromptIds(7, null, emptySet(), emptySet()).mapNotNull { content.prompt(it) }
+            val (prompts, liveSet) = withContext(Dispatchers.IO) {
+                val wantsLive = repository.profile.value.settings.liveQuestions && liveRepo.isOnline()
+                val live = if (wantsLive) {
+                    runCatching { liveRepo.buildParty(System.nanoTime()) }.getOrDefault(emptyList())
+                } else emptyList()
+                val static = content.randomPromptIds(7, null, emptySet(), emptySet())
+                    .mapNotNull { content.prompt(it) }
+                val chosen = (live.map { it.prompt } + static).distinctBy { it.id }.take(7)
+                chosen to live
             }
+            liveQuestions.clear()
+            liveSet.forEach { liveQuestions[it.id] = it }
             partySeen = mutableSetOf()
             _party.value = current.copy(
                 prompts = prompts,
@@ -612,20 +626,35 @@ class WhaleViewModel(app: Application) : AndroidViewModel(app) {
                 penalizeParty(p, "Already called. Strike.")
                 return@launch
             }
-            val hit = withContext(Dispatchers.IO) { content.lookup(prompt.id, norm) }
+            val live = liveQuestions[prompt.id]
+            val verdict = withContext(Dispatchers.IO) {
+                if (live != null) liveRepo.validate(live, raw)
+                else LiveVerdict(content.lookup(prompt.id, norm))
+            }
+            if (verdict.unreachable) {
+                _party.value = p.copy(busy = false, message = "The live current did not answer. No strike — try again.", reveal = null)
+                return@launch
+            }
+            val hit = verdict.hit
             if (hit == null) {
                 penalizeParty(p, "Not in this shoal. Strike.")
                 return@launch
             }
             partySeen.add(norm)
             val (top, gems) = withContext(Dispatchers.IO) {
-                content.examples(prompt.id, null, 3) to content.gems(prompt.id, 3)
+                if (live != null) {
+                    liveRepo.topAnswers(live, 3) to liveRepo.gemAnswers(live, 3)
+                } else {
+                    content.examples(prompt.id, null, 3) to content.gems(prompt.id, 3)
+                }
             }
             val reveal = RoundReveal(
-                hit.answer, hit.tier, hit.points, prompt.validCount,
+                hit.answer, hit.tier, hit.points, live?.answers?.size ?: prompt.validCount,
                 top.filter { it.answer != hit.answer }.take(3),
                 gems.filter { it.answer != hit.answer }.take(3),
                 hit.gemFact,
+                source = prompt.source.takeIf { it.isNotBlank() },
+                sourceUrl = prompt.sourceUrl.takeIf { it.isNotBlank() },
             )
             val players = p.players.toMutableList()
             players[p.active] = player.copy(

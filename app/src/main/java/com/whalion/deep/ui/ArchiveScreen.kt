@@ -166,7 +166,7 @@ private fun ArchiveRow(day: Int, record: DayRecord?, isToday: Boolean, onClick: 
                     (record?.answered ?: 0).toString() + " answers · " +
                         (record?.gems ?: 0).toString() + " gems · " +
                         (record?.traps ?: 0).toString() + " traps" +
-                        if ((record?.strikes ?: 0) == 0) " · strike-free" else ""
+                        if ((record?.strikes ?: 0) == 0) " · no hearts lost" else ""
                 } else "Not dived yet · tap to open",
                 style = MaterialTheme.typography.labelSmall,
                 color = Mist,

@@ -51,7 +51,7 @@ private val Lessons = listOf(
     Lesson(
         "WELCOME TO THE POD",
         "You are a whale now. The ocean asks questions, and the answers get deeper the less obvious they are.",
-        "Whalion is a daily reverse-trivia dive. Seven prompts, three strikes. Name any valid answer, but obscure answers score more than obvious ones.",
+        "Whalion is a daily reverse-trivia dive. Seven prompts, three lives, and live questions from the open web. Name any valid answer; obscure answers score more.",
     ),
     Lesson(
         "REVERSE THE SCORE",
@@ -59,9 +59,9 @@ private val Lessons = listOf(
         "Pick the answer you think is more obscure. Reverse-trivia rewards the answer that makes the pod say \"oh, that counts?\"",
     ),
     Lesson(
-        "THREE STRIKES",
-        "The trench has no patience. A wrong answer, a duplicate, or a pass costs one life.",
-        "Lose all three hearts and the dive ends where it is. You can always dive again; your best depth for the day is kept.",
+        "WRONG IS FREE",
+        "The clock is the shark, not your typing. Keep guessing until you find the current.",
+        "Wrong and duplicate guesses cost no heart. A heart drops only when the 25-second clock empties or you pass. Three hearts; at zero the dive ends.",
     ),
     Lesson(
         "SIX DEPTHS",
@@ -70,8 +70,8 @@ private val Lessons = listOf(
     ),
     Lesson(
         "THE GENRE DRAWER",
-        "Seven prompts cross regions. The drawer lists every genre, and the Atlas shows how far you have charted each one.",
-        "Daily prompts are fixed at midnight Eastern Time. Archive holds every past dive. Unlimited and practice dives never touch your streak.",
+        "Every mode now draws from live Wikipedia category lists and the open country atlas, ranked by real attention.",
+        "Daily is fixed at midnight Eastern Time. Archive, Practice, Unlimited, and Puffer Party pull fresh live sets when you are online. Offline, the signed bank catches you.",
     ),
     Lesson(
         "THE ATLAS IS OPEN",
@@ -207,7 +207,7 @@ private fun SceneWelcome() {
         WhaleArt(0, Modifier.size(110.dp), animate = true)
         Column {
             Text("7 PROMPTS", style = MaterialTheme.typography.labelMedium, color = Cyan)
-            Text("3 STRIKES", style = MaterialTheme.typography.labelMedium, color = Coral)
+            Text("3 LIVES", style = MaterialTheme.typography.labelMedium, color = Coral)
             Text("7,000 m MAX", style = MaterialTheme.typography.labelMedium, color = Gold)
         }
     }
@@ -279,9 +279,9 @@ private fun SceneStrikes() {
         Column(Modifier.weight(1f)) {
             Text("THREE HEARTS", style = MaterialTheme.typography.labelMedium, color = Coral)
             Spacer(Modifier.height(6.dp))
-            Text("One wrong answer", style = MaterialTheme.typography.bodySmall, color = Cream)
-            Text("One duplicate in the same dive", style = MaterialTheme.typography.bodySmall, color = Cream)
-            Text("One pass", style = MaterialTheme.typography.bodySmall, color = Cream)
+            Text("Wrong guess · free, try again", style = MaterialTheme.typography.bodySmall, color = Cream)
+            Text("Duplicate · free, pick another", style = MaterialTheme.typography.bodySmall, color = Cream)
+            Text("Clock empties or PASS · −1 heart", style = MaterialTheme.typography.bodySmall, color = Cream)
         }
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             StrikeHearts(0, showLabel = false)
@@ -391,7 +391,7 @@ private fun SceneReady() {
         Text("THE POD IS READY", style = MaterialTheme.typography.labelMedium, color = Gold)
         Spacer(Modifier.height(4.dp))
         Text(
-            "Free forever. No ads, no paywalls, no purchases. Seven prompts land at midnight Eastern Time.",
+            "Free forever. No ads, no paywalls. Seven live prompts land at midnight Eastern Time, and every other mode pulls fresh water.",
             style = MaterialTheme.typography.bodySmall,
             color = Cream,
             textAlign = TextAlign.Center,

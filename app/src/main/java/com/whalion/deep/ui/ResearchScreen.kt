@@ -284,13 +284,13 @@ fun ResearchScreen(
                     PixelCard(Modifier.fillMaxWidth(), accent = Cyan) {
                         Column {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text("🌊", fontSize = 28.sp)
+                                PixelIcon(PxIcon.WAVE, Cyan, size = 28.dp)
                                 Spacer(Modifier.width(12.dp))
                                 Text("LOCAL FIRST", style = MaterialTheme.typography.labelSmall, color = Cyan)
                             }
                             Spacer(Modifier.height(8.dp))
                             Text(
-                                "Every dive works offline. Search the story behind a whale, a city, a film, or a song, then open a source to read more.",
+                                "Dives are online-first; the signed Deep Library still catches you offline. Search the story behind a whale, a city, a film, or a song, then open a source to read more.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = Cream,
                             )

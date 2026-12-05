@@ -75,7 +75,7 @@ object ReminderScheduler {
         val notification = NotificationCompat.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.ic_tile)
             .setContentTitle("A new dive is waiting")
-            .setContentText("Seven prompts. Three strikes. How deep can the pod go today?")
+            .setContentText("Seven live prompts. Three lives. How deep can the pod go today?")
             .setContentIntent(pending)
             .setAutoCancel(true)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)

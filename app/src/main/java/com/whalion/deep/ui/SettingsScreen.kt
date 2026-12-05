@@ -101,7 +101,7 @@ fun SettingsScreen(
             )
             ToggleRow(
                 title = "Living questions (online)",
-                blurb = "Assemble each Daily and Unlimited dive from live Wikipedia and an open country atlas, ranked by real attention. Answers are checked against the source. In a tunnel, Whalion falls back to the signed offline bank.",
+                blurb = "Assemble every mode — Daily, Archive, Practice, Unlimited and Party — from live Wikipedia category lists and an open country atlas, ranked by real attention. Answers are checked against the source. In a tunnel, Whalion falls back to the signed offline bank.",
                 checked = s.liveQuestions,
                 onChange = { onChange(s.copy(liveQuestions = it)) },
             )
@@ -115,13 +115,13 @@ fun SettingsScreen(
             SectionTitle("SOUND & TOUCH")
             ToggleRow(
                 title = "Chiptune dive songs & cues",
-                blurb = "A generated melody plus short pixel sounds for correct answers, strikes, ticks and the final bell. No audio downloads.",
+                blurb = "A generated melody plus short pixel sounds for correct answers, heart losses, ticks and the final bell. No audio downloads.",
                 checked = s.sound,
                 onChange = { onChange(s.copy(sound = it)) },
             )
             ToggleRow(
                 title = "Haptics",
-                blurb = "A soft tick when answers land or strikes fall.",
+                blurb = "A soft tick when answers land and a heavier pulse when a heart drops.",
                 checked = s.haptics,
                 onChange = { onChange(s.copy(haptics = it)) },
             )
@@ -152,7 +152,7 @@ fun SettingsScreen(
                     Text("PRIVACY, PLAINLY", style = MaterialTheme.typography.labelSmall, color = Cyan)
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        "Whalion has no accounts, no ads, no trackers and no analytics SDKs. Your profile, streaks and settings live in this app's private storage. Static dives are checked entirely offline. With Living questions on, a guess that is not already in the locally assembled answer set is sent to Wikipedia to verify, and the prompt set is cached. Open Water sends only the words you search. No profile, device ID or play history is uploaded. Turn both online options off and every feature still works offline.",
+                        "Whalion has no accounts, no ads, no trackers and no analytics SDKs. Your profile, streaks and settings live in this app's private storage. With Living questions on, prompt sets are assembled from Wikipedia and cached; a guess already in the set is checked on-device, and a new spelling is verified online. Open Water sends only the words you search. No profile, device ID or play history is uploaded. Turn both online options off and the signed offline bank still works.",
                         style = MaterialTheme.typography.bodySmall,
                         color = Cream,
                     )
@@ -238,7 +238,7 @@ fun SettingsScreen(
             Spacer(Modifier.height(10.dp))
             SectionTitle("ABOUT")
             Text(
-                "Whalion is a free daily reverse-trivia game: seven prompts, three strikes, and the most obscure valid answer wins the deepest water. It is a loving, whale-shaped adaptation of Krillion's daily format. Every prompt, fact and creature here is original; the rules are a tribute.",
+                "Whalion is a free daily reverse-trivia game: seven prompts, three lives, and the most obscure valid answer wins the deepest water. Wrong guesses are free; the clock is the only shark. It is a loving, whale-shaped adaptation of Krillion's daily format. Every prompt, fact and creature here is original; the rules are a tribute.",
                 style = MaterialTheme.typography.bodySmall,
                 color = Mist,
                 modifier = Modifier.padding(bottom = 8.dp),

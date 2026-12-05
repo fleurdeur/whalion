@@ -62,7 +62,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.whalion.deep.ui.theme.Abyss
 import com.whalion.deep.ui.theme.Coral
 import com.whalion.deep.ui.theme.Cream
@@ -83,14 +82,17 @@ import com.whalion.deep.ui.theme.Trench
 import com.whalion.deep.ui.theme.Violet
 import com.whalion.deep.ui.theme.WhaleBlue
 import com.whalion.deep.audio.Sfx
+import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.roundToInt
+import kotlin.math.sin
 import kotlin.random.Random
 
 val LocalSfx = staticCompositionLocalOf<(Sfx) -> Unit> { {} }
 val LocalHaptics = staticCompositionLocalOf { true }
 
 val TierNames = listOf("", "Plankton", "Too Clever", "Schooler", "Rare", "Deep Cut", "One in a Whalion")
-val TierEmoji = listOf("", "🦠", "🪤", "🐟", "🐠", "🐋", "💎")
+
 
 fun tierColor(tier: Int): Color = when (tier) {
     1 -> Mist
@@ -100,27 +102,6 @@ fun tierColor(tier: Int): Color = when (tier) {
     5 -> Violet
     6 -> Gold
     else -> Mist
-}
-
-fun genreEmoji(icon: Int): String = when (icon) {
-    0 -> "🔤"
-    1 -> "🗺️"
-    2 -> "🏛️"
-    3 -> "🌟"
-    4 -> "🎵"
-    5 -> "🎨"
-    6 -> "🏆"
-    7 -> "🎬"
-    8 -> "📺"
-    9 -> "🎮"
-    10 -> "✨"
-    11 -> "🐋"
-    12 -> "🔬"
-    13 -> "🍽️"
-    14 -> "🧰"
-    15 -> "💾"
-    16 -> "📚"
-    else -> "🌊"
 }
 
 private val PixelShape = CutCornerShape(topStart = 12.dp, topEnd = 3.dp, bottomEnd = 12.dp, bottomStart = 3.dp)
@@ -506,6 +487,16 @@ fun OceanBackdrop(
         val rng = Random(7)
         List(26) { Triple(rng.nextFloat(), rng.nextFloat(), 1.4f + rng.nextFloat() * 4.4f) }
     }
+    val fish = remember {
+        val rng = Random(29)
+        List(7) {
+            Triple(rng.nextFloat(), 0.14f + rng.nextFloat() * 0.72f, 0.035f + rng.nextFloat() * 0.085f)
+        }
+    }
+    val bubbles = remember {
+        val rng = Random(43)
+        List(12) { Triple(rng.nextFloat(), rng.nextFloat(), 1.3f + rng.nextFloat() * 3.6f) }
+    }
     val drift = oceanDrift(animate)
     Box(modifier) {
         Canvas(Modifier.fillMaxSize()) {
@@ -559,6 +550,66 @@ fun OceanBackdrop(
                     Size(size.width, size.height - horizon),
                 )
             }
+            val span = size.height - horizon
+            if (span > 0f) {
+                // A breathing surface, not a flat gradient.
+                for (band in 0..3) {
+                    val baseY = horizon + band * 5.5f
+                    val path = Path()
+                    path.moveTo(0f, baseY)
+                    var x = 0f
+                    while (x <= size.width) {
+                        val wave = sin((x / size.width) * PI * 2.4f + drift * PI * 2f + band * 0.9f).toFloat()
+                        path.lineTo(x, baseY + wave * (2.2f + band * 0.9f))
+                        x += 7f
+                    }
+                    drawPath(
+                        path,
+                        Cyan.copy(alpha = 0.10f - band * 0.018f),
+                        style = Stroke(width = 1.1f + band * 0.25f),
+                    )
+                }
+                // Slow god-rays that follow the same current.
+                val raySway = sin(drift * PI * 2f).toFloat() * size.width * 0.025f
+                for (i in 0..2) {
+                    val x0 = size.width * (0.18f + i * 0.29f) + raySway
+                    val path = Path().apply {
+                        moveTo(x0, horizon)
+                        lineTo(x0 + size.width * 0.10f, horizon)
+                        lineTo(x0 + size.width * 0.22f, horizon + span * 0.86f)
+                        lineTo(x0 + size.width * 0.08f, horizon + span * 0.86f)
+                        close()
+                    }
+                    drawPath(path, Brush.verticalGradient(
+                        listOf(Cyan.copy(alpha = 0.055f), Color.Transparent),
+                        startY = horizon, endY = horizon + span * 0.86f,
+                    ))
+                }
+                // Pixel fish crossing the open water.
+                fish.forEachIndexed { index, (fx, fy, speed) ->
+                    val travel = if (animate) (fx + drift * speed * 7f) % 1f else fx
+                    val x = travel * size.width * 1.16f - size.width * 0.08f
+                    val y = horizon + fy * span + sin(drift * PI * 2f + index).toFloat() * 5f
+                    drawPixelFish(
+                        Offset(x, y),
+                        size.minDimension / 380f,
+                        (if (index % 3 == 0) Gold else Cyan).copy(alpha = 0.16f + (index % 2) * 0.05f),
+                        flip = index % 2 == 0,
+                    )
+                }
+                // Bubbles rise against the drift.
+                bubbles.forEach { (bx, by, radius) ->
+                    val rise = if (animate) (by + drift * (0.35f + radius * 0.04f)) % 1f else by
+                    drawCircle(
+                        Cyan.copy(alpha = 0.12f),
+                        radius = radius * (size.minDimension / 430f).coerceIn(0.7f, 1.6f),
+                        center = Offset(bx * size.width, horizon + (1f - rise) * span),
+                        style = Stroke(width = 1.1f),
+                    )
+                }
+                drawPixelKelp(Offset(size.width * 0.055f, size.height), size.minDimension / 420f, drift, SeaGreen.copy(alpha = 0.22f))
+                drawPixelKelp(Offset(size.width * 0.94f, size.height), size.minDimension / 390f, drift + 0.35f, SeaGreen.copy(alpha = 0.16f))
+            }
             val rng = Random(11)
             dots.forEach { (bx, baseY, radius) ->
                 val span = size.height - horizon
@@ -594,6 +645,31 @@ private fun oceanDrift(animate: Boolean): Float {
         label = "drift",
     )
     return drift
+}
+
+private fun DrawScope.drawPixelFish(center: Offset, unit: Float, color: Color, flip: Boolean) {
+    val u = unit.coerceIn(0.55f, 1.6f)
+    val dir = if (flip) -1f else 1f
+    // Chunky body, tail and one bright eye. No rounded vector fish.
+    drawRect(color, Offset(center.x - 9f * u, center.y - 3f * u), Size(18f * u, 7f * u))
+    drawRect(color, Offset(center.x + 7f * u * dir, center.y - 2f * u), Size(4f * u, 5f * u))
+    drawRect(color, Offset(center.x - 14f * u * dir, center.y - 5f * u), Size(6f * u, 10f * u))
+    drawRect(color.copy(alpha = 0.75f), Offset(center.x - 2f * u, center.y - 6f * u), Size(7f * u, 3f * u))
+    drawRect(Abyss.copy(alpha = 0.75f), Offset(center.x - 5f * u * dir, center.y - 1f * u), Size(2f * u, 2f * u))
+}
+
+private fun DrawScope.drawPixelKelp(origin: Offset, unit: Float, sway: Float, color: Color) {
+    val u = unit.coerceIn(0.5f, 1.5f)
+    var x = origin.x
+    for (i in 0..11) {
+        val bend = sin(sway * PI * 2f + i * 0.55f).toFloat() * (3.8f * u)
+        val y = origin.y - i * 9f * u
+        drawRect(color, Offset(x + bend - 2f * u, y - 9f * u), Size(4f * u, 10f * u))
+        if (i % 3 == 0) {
+            drawRect(color.copy(alpha = color.alpha * 0.8f), Offset(x + bend + 2f * u, y - 5f * u), Size(5f * u, 2.5f * u))
+        }
+        x += bend * 0.08f
+    }
 }
 
 private fun DrawScope.drawPixelCloud(origin: Offset, unit: Float, color: Color) {
@@ -665,20 +741,6 @@ private fun whaleBob(animate: Boolean): Float {
         label = "bob",
     )
     return bob
-}
-
-@Composable
-fun EmojiTile(emoji: String, color: Color, size: Int = 46) {
-    Box(
-        Modifier
-            .size(size.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(color.copy(alpha = 0.14f))
-            .border(1.dp, color.copy(alpha = 0.4f), RoundedCornerShape(12.dp)),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(emoji, fontSize = (size * 0.45).sp)
-    }
 }
 
 @Composable

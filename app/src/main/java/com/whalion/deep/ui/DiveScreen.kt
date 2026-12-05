@@ -21,6 +21,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
@@ -45,7 +46,9 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.CutCornerShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -70,6 +73,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -154,6 +158,15 @@ fun DiveScreen(
     val reveal = dive.reveal
     val prompt = dive.current
     var remaining by remember(prompt?.id) { mutableIntStateOf(PromptSeconds) }
+    var plunging by remember(prompt?.id) { mutableStateOf(false) }
+    val plungeProgress by animateFloatAsState(
+        if (plunging) 1f else 0f,
+        tween(240, easing = FastOutSlowInEasing),
+        label = "plunge-screen",
+    )
+    var lastStrikes by remember { mutableIntStateOf(dive.strikes) }
+    var heartShock by remember { mutableIntStateOf(0) }
+    var showHeartShock by remember { mutableStateOf(false) }
 
     BackHandler(enabled = !dive.finished) { confirmExit = true }
     LaunchedEffect(prompt?.id) { remaining = PromptSeconds }
@@ -166,6 +179,23 @@ fun DiveScreen(
         } else emptyList()
     }
     LaunchedEffect(Unit) { Chiptune.sfx(Sfx.DIVE, sound) }
+    LaunchedEffect(plunging) {
+        if (plunging) {
+            delay(620)
+            plunging = false
+        }
+    }
+    LaunchedEffect(dive.strikes) {
+        if (dive.strikes > lastStrikes) heartShock += 1
+        lastStrikes = dive.strikes
+    }
+    LaunchedEffect(heartShock) {
+        if (heartShock > 0) {
+            showHeartShock = true
+            delay(840)
+            showHeartShock = false
+        }
+    }
     LaunchedEffect(dive.message, dive.strikes) {
         if (dive.message != null && dive.messageKind == 1) {
             Chiptune.sfx(Sfx.HEART, sound)
@@ -203,6 +233,7 @@ fun DiveScreen(
             val spoken = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
             if (!spoken.isNullOrBlank()) {
                 input = spoken
+                plunging = true
                 onSubmit(spoken)
             }
         }
@@ -236,7 +267,17 @@ fun DiveScreen(
         animate = !profile.settings.dataSaver,
         depthFraction = (dive.points / 7000f).coerceIn(0f, 0.9f),
     ) {
-        Column(Modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxSize()) {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    translationY = plungeProgress * 20.dp.toPx()
+                    scaleX = 1f - plungeProgress * 0.018f
+                    scaleY = 1f - plungeProgress * 0.018f
+                    alpha = 1f - plungeProgress * 0.05f
+                },
+        ) {
             DiveHud(
                 dive = dive,
                 onExit = { confirmExit = true },
@@ -263,7 +304,11 @@ fun DiveScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     PixelIcon(
-                        if (dive.messageKind == 2) PxIcon.GEM else PxIcon.HEART_CRACKED,
+                        when (dive.messageKind) {
+                            2 -> PxIcon.GEM
+                            3 -> PxIcon.SPARKLE
+                            else -> PxIcon.HEART_CRACKED
+                        },
                         color,
                         size = 15.dp,
                     )
@@ -320,11 +365,25 @@ fun DiveScreen(
                     remaining = remaining,
                     suggestions = suggestions,
                     onSuggestion = { input = it },
-                    onSubmit = { if (input.isNotBlank()) onSubmit(input) },
+                    onSubmit = {
+                        if (input.isNotBlank() && !dive.busy) {
+                            plunging = true
+                            onSubmit(input)
+                        }
+                    },
                     onSpeak = { speak() },
                     onPass = onPass,
                 )
             }
+        }
+        PlungeVeil(plungeProgress)
+        AnimatedVisibility(
+            visible = showHeartShock,
+            enter = fadeIn(tween(120)) + scaleIn(initialScale = 0.55f, animationSpec = tween(220)),
+            exit = fadeOut(tween(260)),
+        ) {
+            HeartLossBurst()
+        }
         }
     }
 
@@ -350,6 +409,55 @@ fun DiveScreen(
             containerColor = SurfaceWater,
             shape = CutCornerShape(10.dp),
         )
+    }
+}
+
+@Composable
+private fun PlungeVeil(progress: Float) {
+    if (progress <= 0.001f) return
+    Canvas(Modifier.fillMaxSize()) {
+        val w = size.width
+        val h = size.height
+        drawRect(
+            Brush.verticalGradient(
+                listOf(Color.Transparent, Cyan.copy(alpha = 0.06f * progress), Abyss.copy(alpha = 0.13f * progress)),
+            ),
+        )
+        // Speed lines sell the drop without a full-screen cut.
+        for (i in 0 until 15) {
+            val x = (i + 0.5f) / 15f * w
+            val start = ((i * 0.37f + progress * 0.35f) % 1f) * h
+            val length = (34f + (i % 4) * 16f) * progress
+            drawLine(
+                Cyan.copy(alpha = 0.11f * progress),
+                Offset(x, start),
+                Offset(x, start + length),
+                strokeWidth = 2f,
+                cap = StrokeCap.Round,
+            )
+        }
+        drawCircle(
+            Cyan.copy(alpha = 0.08f * progress),
+            radius = w * 0.24f * progress,
+            center = Offset(w / 2f, h * 0.56f),
+            style = Stroke(3f),
+        )
+    }
+}
+
+@Composable
+private fun HeartLossBurst() {
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Coral.copy(alpha = 0.07f)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            PixelIcon(PxIcon.HEART_CRACKED, Coral, size = 82.dp)
+            Spacer(Modifier.height(4.dp))
+            Text("-1 LIFE", style = MaterialTheme.typography.titleMedium, color = Coral)
+        }
     }
 }
 
@@ -391,6 +499,37 @@ private fun DiveHud(dive: DiveUi, onExit: () -> Unit) {
             }
         }
         DepthRail(dive.points)
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            dive.prompts.forEachIndexed { index, _ ->
+                val active = index == dive.index
+                Box(
+                    Modifier
+                        .size(if (active) 7.dp else 5.dp)
+                        .clip(CircleShape)
+                        .background(
+                            when {
+                                active -> Gold
+                                index < dive.index -> Cyan.copy(alpha = 0.8f)
+                                else -> Trench
+                            },
+                        )
+                        .border(1.dp, if (active) Gold else KelpLine.copy(alpha = 0.55f), CircleShape),
+                )
+            }
+            Spacer(Modifier.weight(1f))
+            Text(
+                dive.prompts.size.toString() + " PROMPTS · ONE CURRENT",
+                style = MaterialTheme.typography.labelSmall,
+                color = Mist.copy(alpha = 0.55f),
+                maxLines = 1,
+            )
+        }
     }
 }
 
@@ -435,7 +574,7 @@ private fun QuestionStage(
             if (showTip) {
                 TipCard(
                     title = "HOW A DIVE WORKS",
-                    body = "Type any valid answer before the clock empties. More obscure answers score more. Three hearts. Every point is ten metres.",
+                    body = "Type any valid answer before the clock empties. Wrong guesses are free — keep trying. A heart drops only when the clock runs out or you pass. Rarer answers sink deeper.",
                     onDismiss = onDismissTip,
                 )
                 Spacer(Modifier.height(10.dp))
@@ -492,7 +631,7 @@ private fun AnswerDock(
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             QuestionClock(remaining, animate)
-            Spacer(Modifier.width(9.dp))
+            Spacer(Modifier.width(8.dp))
             OutlinedTextField(
                 value = input,
                 onValueChange = onInput,
@@ -500,7 +639,7 @@ private fun AnswerDock(
                     .weight(1f)
                     .semantics { contentDescription = "Your answer" },
                 enabled = !busy,
-                placeholder = { Text("Type one answer…", color = Mist.copy(alpha = 0.68f)) },
+                placeholder = { Text("Type an answer…", color = Mist.copy(alpha = 0.68f), maxLines = 1) },
                 textStyle = MaterialTheme.typography.bodyLarge.copy(color = Cream),
                 singleLine = true,
                 trailingIcon = {
@@ -520,10 +659,10 @@ private fun AnswerDock(
                     cursorColor = Cyan,
                 ),
             )
-            Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(6.dp))
             ChunkyButton(
                 text = if (busy) "…" else "DIVE",
-                modifier = Modifier.width(94.dp),
+                modifier = Modifier.width(88.dp),
                 enabled = !busy && input.isNotBlank(),
                 icon = PxIcon.DIVE,
                 onClick = onSubmit,
@@ -533,6 +672,12 @@ private fun AnswerDock(
             Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            Text(
+                "ANY VALID ANSWER",
+                style = MaterialTheme.typography.labelSmall,
+                color = Mist.copy(alpha = 0.55f),
+                maxLines = 1,
+            )
             Spacer(Modifier.weight(1f))
             Row(
                 Modifier
@@ -714,8 +859,10 @@ private fun PromptCard(dive: DiveUi, genre: Genre?) {
                     (genre?.short ?: "LIVE").uppercase(),
                     style = MaterialTheme.typography.labelSmall,
                     color = accent,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
-                Spacer(Modifier.weight(1f))
                 if (live) {
                     Box(
                         Modifier
@@ -733,6 +880,7 @@ private fun PromptCard(dive: DiveUi, genre: Genre?) {
                     color = Mist,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.widthIn(max = 102.dp),
                 )
             }
             Spacer(Modifier.height(20.dp))
@@ -795,8 +943,8 @@ private fun DescentScene(
     )
     // Compose previews and screenshot tests need the finished descent, not frame zero.
     val progress = if (inspecting) 1f else animatedProgress
-    // Keep the whale inside its stage: the reveal card must never cover the answer.
-    val travel = (14f + reveal.points * 0.58f).coerceAtMost(70f)
+    // A real plunge: deep answers visibly travel farther than shallow ones.
+    val travel = (18f + reveal.points * 0.9f).coerceAtMost(112f)
     val scroll = rememberScrollState()
     Column(
         Modifier
@@ -807,27 +955,64 @@ private fun DescentScene(
         Box(
             Modifier
                 .fillMaxWidth()
-                .height(172.dp),
+                .height(214.dp),
         ) {
             Canvas(Modifier.fillMaxSize()) {
-                val lineColor = color.copy(alpha = 0.22f)
-                for (i in 0..7) {
-                    val y = size.height * (i / 8f) + (progress * 14f)
+                // Water column bands give the fall a sense of speed and depth.
+                for (i in 0..5) {
+                    val y = size.height * (i / 6f) + (progress * 26f)
                     drawRect(
-                        lineColor,
-                        Offset(size.width * 0.18f, y),
-                        Size(size.width * 0.64f, 1.4f),
+                        color.copy(alpha = 0.035f + i * 0.008f),
+                        Offset(0f, y),
+                        Size(size.width, size.height / 12f),
+                    )
+                    drawRect(
+                        color.copy(alpha = 0.15f),
+                        Offset(size.width * 0.12f, y),
+                        Size(size.width * 0.76f, 1.2f),
                     )
                 }
+                // Surface waves, seen from below.
+                for (i in 0..2) {
+                    val path = androidx.compose.ui.graphics.Path()
+                    val y0 = 6f + i * 6f
+                    path.moveTo(0f, y0)
+                    var x = 0f
+                    while (x <= size.width) {
+                        path.lineTo(x, y0 + kotlin.math.sin(x / size.width * 6.28f + progress * 3f + i) * 2.6f)
+                        x += 8f
+                    }
+                    drawPath(path, Cyan.copy(alpha = 0.17f - i * 0.04f), style = Stroke(1.4f))
+                }
+                // Light shafts narrow as the camera follows the whale down.
+                for (i in 0..2) {
+                    val x = size.width * (0.22f + i * 0.28f)
+                    val path = androidx.compose.ui.graphics.Path().apply {
+                        moveTo(x, 0f)
+                        lineTo(x + 20f, 0f)
+                        lineTo(x + 68f + progress * 18f, size.height * (0.55f + i * 0.1f))
+                        lineTo(x + 8f, size.height * (0.55f + i * 0.1f))
+                        close()
+                    }
+                    drawPath(path, Cyan.copy(alpha = 0.05f))
+                }
+                // Tiny fish scatter away from the passing whale.
+                for (i in 0..5) {
+                    val fx = ((i * 0.177f + progress * 0.42f) % 1f) * size.width
+                    val fy = size.height * (0.18f + (i % 3) * 0.19f) + kotlin.math.sin(progress * 6f + i) * 4f
+                    val u = 1.4f
+                    drawRect(Cyan.copy(alpha = 0.22f), Offset(fx, fy), Size(12f * u, 4f * u))
+                    drawRect(Cyan.copy(alpha = 0.22f), Offset(fx - 5f * u, fy - 2f * u), Size(5f * u, 8f * u))
+                }
                 val cx = size.width / 2f
-                for (i in 0..6) {
-                    val p = (progress - i * 0.06f).coerceIn(0f, 1f)
+                for (i in 0..8) {
+                    val p = (progress - i * 0.055f).coerceIn(0f, 1f)
                     drawCircle(
-                        color.copy(alpha = (1f - p) * 0.28f),
-                        radius = 2.4f + i * 1.1f,
+                        color.copy(alpha = (1f - p) * 0.3f),
+                        radius = 2f + i * 1.2f,
                         center = Offset(
-                            cx + (if (i % 2 == 0) -1 else 1) * (12f + i * 4f),
-                            size.height * 0.34f + travel.dp.toPx() * p - i * 5f,
+                            cx + (if (i % 2 == 0) -1 else 1) * (12f + i * 4.4f),
+                            size.height * 0.28f + travel.dp.toPx() * p - i * 4.5f,
                         ),
                     )
                 }
@@ -836,9 +1021,13 @@ private fun DescentScene(
                 stage = (2 + reveal.tier / 2).coerceIn(2, 5),
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .offset(y = ((progress * travel) - 26f).dp)
-                    .size(98.dp)
-                    .graphicsLayer { rotationZ = (progress - 0.5f) * 9f },
+                    .offset(y = ((progress * travel) - 32f).dp)
+                    .size(108.dp)
+                    .graphicsLayer {
+                        rotationZ = (progress - 0.5f) * 10f
+                        scaleX = 1f + progress * 0.06f
+                        scaleY = 1f + progress * 0.06f
+                    },
                 animate = true,
                 tint = if (reveal.tier >= 5) Gold else Cyan,
             )
@@ -1034,7 +1223,7 @@ private fun ResultsScreen(dive: DiveUi, onShare: () -> Unit, onAgain: () -> Unit
             Spacer(Modifier.height(8.dp))
         }
         Text(
-            if (dive.strikes >= 3) "OUT OF STRIKES" else "SURFACED",
+            if (dive.strikes >= 3) "OUT OF LIVES" else "SURFACED",
             style = MaterialTheme.typography.displayLarge,
             color = if (dive.strikes >= 3) Coral else Cyan,
             textAlign = TextAlign.Center,
@@ -1064,7 +1253,7 @@ private fun ResultsScreen(dive: DiveUi, onShare: () -> Unit, onAgain: () -> Unit
                 ResultStat("ANSWERS", dive.results.size.toString() + " / " + dive.prompts.size, Cyan)
                 ResultStat("GEMS", dive.results.count { it.tier == 6 }.toString(), Gold)
                 ResultStat("TRAPS", dive.results.count { it.tier == 2 }.toString(), Coral)
-                ResultStat("STRIKES", dive.strikes.toString(), if (dive.strikes >= 3) Coral else SeaGreen)
+                ResultStat("LIVES LOST", dive.strikes.toString(), if (dive.strikes >= 3) Coral else SeaGreen)
             }
         }
         Spacer(Modifier.height(18.dp))
@@ -1075,7 +1264,7 @@ private fun ResultsScreen(dive: DiveUi, onShare: () -> Unit, onAgain: () -> Unit
             Spacer(Modifier.height(8.dp))
         }
         if (dive.results.isEmpty()) {
-            EmptyState(PxIcon.WAVE, "No answers surfaced", "Three strikes before the first whale passed. The trench will wait for you.")
+            EmptyState(PxIcon.WAVE, "No answers surfaced", "All three lives drained before the first whale passed. The trench will wait for you.")
         }
         Spacer(Modifier.height(12.dp))
         ChunkyButton("SHARE DIVE CARD", Modifier.fillMaxWidth(), color = Gold, icon = PxIcon.SHARE, onClick = onShare)

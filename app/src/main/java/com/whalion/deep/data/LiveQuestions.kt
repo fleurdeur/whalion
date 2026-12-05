@@ -6,6 +6,7 @@ import android.net.NetworkCapabilities
 import com.whalion.deep.data.Schedule
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -26,6 +27,7 @@ import java.net.URLEncoder
 import java.security.MessageDigest
 import java.time.LocalDate
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import kotlin.math.min
 import kotlin.random.Random
@@ -49,6 +51,7 @@ data class CountryConstraint(
     val minPopulation: Long? = null,
     val maxPopulation: Long? = null,
     val capitalLetter: String? = null,
+    val nameLetter: String? = null,
 )
 
 @Serializable
@@ -97,6 +100,164 @@ private const val POPULATION_URL =
     "https://api.worldbank.org/v2/country/all/indicator/SP.POP.TOTL?format=json&date=2023&per_page=400"
 
 /**
+ * A broad, Krillion-style prompt. The answer set is a real Wikipedia category,
+ * not a clue about one obscure article, so a beginner can always name something.
+ */
+private data class CategoryPrompt(
+    val category: String,
+    val text: String,
+    val genreId: String,
+    val exclude: Set<String> = emptySet(),
+    val block: Set<String> = emptySet(),
+    val listPage: String? = null,
+    val seed: List<String> = emptyList(),
+)
+
+private val CategoryPrompts = listOf(
+    CategoryPrompt("Coffee drinks", "Name a coffee drink.", "food",
+        exclude = setOf("coffee", "drink", "caffeine"),
+        block = setOf("list of", "coffeehouse", "cafe", "company", "brand"),
+        listPage = "List of coffee drinks"),
+    CategoryPrompt("Cat breeds", "Name a cat breed.", "nature",
+        exclude = setOf("cat", "cat breed", "breed"),
+        block = setOf("list of", "experimental"),
+        listPage = "List of cat breeds"),
+    CategoryPrompt("Board games", "Name a board game.", "games",
+        exclude = setOf("board game", "game"),
+        block = setOf("list of", "glossary", "publisher", "designer", "convention", "award", "magazine"),
+        listPage = "List of board games"),
+    CategoryPrompt("Gemstones", "Name a gemstone.", "nature",
+        exclude = setOf("gemstone", "gem", "mineral"),
+        block = setOf("list of", "gemology"),
+        listPage = "List of gemstones by species"),
+    CategoryPrompt("Spices", "Name a spice.", "food",
+        exclude = setOf("spice", "herb", "condiment"),
+        block = setOf("list of", "spice trade"),
+        listPage = "List of culinary herbs and spices"),
+    CategoryPrompt("Ice cream brands", "Name an ice cream brand.", "food",
+        exclude = setOf("ice cream", "brand", "ice cream brand"),
+        block = setOf("list of", "affogato", "baked alaska", "banana split", "float", "gelato", "sundae", "milkshake")),
+    CategoryPrompt("Chemical elements", "Name a chemical element.", "science",
+        exclude = setOf("chemical element", "element", "periodic table", "chemical symbol"),
+        block = setOf("list of", "isotope", "compound", "abundance", "symbol", "atomic number", "atomic mass"),
+        listPage = "List of chemical elements"),
+    CategoryPrompt("DreamWorks Animation films", "Name a DreamWorks Animation film.", "movies",
+        exclude = setOf("dreamworks animation", "dreamworks", "film"),
+        block = setOf("list of")),
+    CategoryPrompt("Music genres", "Name a music genre.", "music",
+        exclude = setOf("music genre", "music", "genre"),
+        block = setOf("list of", "microgenre", "absolute music", "music theory", "musicology",
+            "music of", "music by", "music industry", "music festival", "music award", "music chart",
+            "music magazine", "music critic", "music historian"),
+        listPage = "List of music genres and styles"),
+    CategoryPrompt("Flowers", "Name a flower.", "nature",
+        exclude = setOf("flower", "blossom", "plant", "botany"),
+        block = setOf("list of", "aestivation", "forage", "pollination", "inflorescence"),
+        seed = listOf(
+            "Rose", "Tulip", "Daffodil", "Sunflower", "Lavender", "Orchid", "Daisy", "Lily",
+            "Hydrangea", "Peony", "Marigold", "Iris", "Jasmine", "Hibiscus", "Poppy", "Begonia",
+            "Azalea", "Camellia", "Magnolia", "Wisteria", "Dahlia", "Chrysanthemum", "Geranium",
+            "Petunia", "Snapdragon", "Foxglove", "Bluebell", "Crocus", "Hyacinth", "Aster",
+            "Zinnia", "Cosmos", "Lupine", "Delphinium", "Ranunculus", "Anemone", "Freesia",
+            "Gardenia", "Protea", "Bird of paradise", "Lotus", "Water lily", "Cherry blossom",
+        )),
+    CategoryPrompt("Trees", "Name a tree.", "nature",
+        exclude = setOf("tree", "plants", "forest"),
+        block = setOf("list of", "ansi"),
+        seed = listOf(
+            "Oak", "Pine", "Maple", "Birch", "Willow", "Cedar", "Spruce", "Fir", "Elm", "Ash",
+            "Beech", "Poplar", "Aspen", "Redwood", "Sequoia", "Baobab", "Banyan", "Palm",
+            "Olive", "Cypress", "Dogwood", "Sycamore", "Walnut", "Chestnut", "Hickory",
+            "Alder", "Larch", "Juniper", "Eucalyptus", "Acacia", "Teak", "Mahogany", "Mangrove",
+            "Magnolia", "Hawthorn", "Rowan", "Yew", "Hemlock", "Cottonwood", "Pepper tree",
+        ),
+        listPage = "List of tree genera"),
+    CategoryPrompt("Vegetables", "Name a vegetable.", "food",
+        exclude = setOf("vegetable", "plant", "food"),
+        block = setOf("list of", "vegetarianism"),
+        listPage = "List of vegetables"),
+    CategoryPrompt("Musical instruments", "Name a musical instrument.", "music",
+        exclude = setOf("musical instrument", "instrument", "music"),
+        block = setOf("list of", "recording studio", "acoustic resonance", "manufacturer", "company",
+            "brand", "museum", "collection"),
+        listPage = "List of musical instruments"),
+    CategoryPrompt("Tops (clothing)", "Name a type of top.", "everyday",
+        exclude = setOf("clothing", "fashion", "garment", "top"),
+        block = setOf("list of", "cloth modeling", "fabrik", "company", "brand", "manufacturer", "retailer", "uniform")),
+    CategoryPrompt("Pasta", "Name a type of pasta.", "food",
+        exclude = setOf("pasta", "noodle", "food"),
+        block = setOf("list of", "al dente", "pasta dish", "noodle", "filled pasta"),
+        listPage = "List of pasta"),
+    CategoryPrompt("Fairy tales", "Name a fairy tale.", "lit",
+        exclude = setOf("fairy tale", "folklore", "story"),
+        block = setOf("list of", "scholar", "collector", "illustrator"),
+        listPage = "List of fairy tales"),
+    CategoryPrompt("Dances", "Name a dance.", "music",
+        exclude = setOf("dance", "dancing"),
+        block = setOf("list of", "erotic", "dance company", "dance troupe", "dance festival",
+            "dance competition", "dance school", "dance music"),
+        listPage = "List of dances"),
+    CategoryPrompt("Art movements", "Name an art movement.", "art",
+        exclude = setOf("art movement", "art"),
+        block = setOf("list of", "art museum", "art gallery", "art school", "art history",
+            "art critic", "art dealer", "art theft", "art of", "art in", "art by"),
+        listPage = "List of art movements"),
+    CategoryPrompt("Anime series", "Name an anime series.", "anime",
+        exclude = setOf("anime", "anime series", "list of anime series by episode count"),
+        block = setOf("list of", "manga", "musical", "film", "video game", "novel", "soundtrack", "album"),
+        listPage = "List of anime series by episode count"),
+    CategoryPrompt("Writing systems", "Name a writing system.", "lang",
+        exclude = setOf("writing system", "writing", "orthography"),
+        block = setOf("list of", "allograph", "asemic", "isbn", "issn", "doi", "identifier",
+            "unicode", "encoding", "markup", "font", "keyboard", "catalog", "library", "standard"),
+        listPage = "List of writing systems",
+        seed = listOf(
+            "Latin alphabet", "Cyrillic script", "Arabic script", "Devanagari", "Greek alphabet",
+            "Hebrew alphabet", "Chinese characters", "Hangul", "Thai script", "Ge'ez script",
+            "Armenian alphabet", "Georgian scripts", "Bengali alphabet", "Tamil script",
+            "Telugu script", "Kannada script", "Malayalam script", "Gujarati script",
+            "Gurmukhi", "Burmese script", "Khmer script", "Lao script", "Tibetan script",
+            "Mongolian script", "Cherokee syllabary", "Braille",
+        )),
+    CategoryPrompt("Ball games", "Name a sport played with a ball.", "sports",
+        exclude = setOf("ball game", "ball", "sport"),
+        block = setOf("list of", "angleball"),
+        listPage = "List of ball games"),
+    CategoryPrompt("Historical eras", "Name a historical era.", "hist",
+        exclude = setOf("historical era", "era", "periodization"),
+        block = setOf("list of", "historiography"),
+        listPage = "List of time periods"),
+    CategoryPrompt("American YouTubers", "Name an American YouTuber.", "celeb",
+        exclude = setOf("youtuber", "list of youtubers"),
+        block = setOf("list of", "shooting", "murder", "crime")),
+    CategoryPrompt("Social networking services", "Name a social network.", "internet",
+        exclude = setOf("social networking service", "social network", "social media"),
+        block = setOf("list of", "comparison", "privacy", "criticism", "regulation", "censorship",
+            "addiction", "use by", "timeline", "history", "law", "litigation", "activism",
+            "research", "harassment", "moderation", "verification", "issues", "protocol", "account",
+            "application", "software", "website"),
+        listPage = "List of social networking services"),
+    CategoryPrompt("Video game franchises", "Name a video game series.", "games",
+        exclude = setOf("video game", "video game series", "game"),
+        block = setOf("list of"),
+        listPage = "List of video game franchises"),
+    CategoryPrompt("HBO original programming", "Name an HBO original series.", "tv",
+        exclude = setOf("hbo", "television show", "television series", "tv series", "television"),
+        block = setOf("list of", "episode", "season", "film", "documentary", "special", "television",
+            "network", "channel"),
+        listPage = "List of HBO original programming"),
+    CategoryPrompt("Netflix original programming", "Name a Netflix original series.", "tv",
+        exclude = setOf("netflix", "television show", "television series", "tv series", "television"),
+        block = setOf("list of", "episode", "season", "film", "documentary", "special", "television",
+            "network", "channel"),
+        listPage = "List of Netflix original programming"),
+    CategoryPrompt("Programming languages", "Name a programming language.", "tech",
+        exclude = setOf("programming language", "programming", "language"),
+        block = setOf("list of", "comparison", "timeline", "history of"),
+        listPage = "List of programming languages"),
+)
+
+/**
  * The living side of Whalion.
  *
  * Questions are assembled from public, real-world data (Wikimedia's On This Day
@@ -117,7 +278,7 @@ class LiveQuestionRepository(private val context: Context) {
         .retryOnConnectionFailure(true)
         .build()
     private val countriesFile = File(context.filesDir, "live_countries.json")
-    private val viewCache = HashMap<String, Long>()
+    private val viewCache = ConcurrentHashMap<String, Long>()
     private val otdCache = HashMap<String, List<JsonObject>>()
     private var countries: List<Country> = emptyList()
     private var countriesAt = 0L
@@ -132,76 +293,109 @@ class LiveQuestionRepository(private val context: Context) {
     }.getOrDefault(false)
 
     suspend fun buildDaily(day: Int): List<LiveQuestion> = withContext(Dispatchers.IO) {
-        val cache = File(context.filesDir, "live_daily_$day.json")
+        // A new cache name retires the old entity-clue generation immediately.
+        val cache = File(context.filesDir, "live_daily_v4_$day.json")
         if (cache.exists() && System.currentTimeMillis() - cache.lastModified() < 18L * 60 * 60 * 1000) {
             runCatching { json.decodeFromString<List<LiveQuestion>>(cache.readText()) }
                 .getOrNull()?.takeIf { it.size == 7 }?.let { return@withContext it }
         }
         if (!isOnline()) return@withContext emptyList()
-        val date = Schedule.dateFor(day)
         val seed = ("whalion-live-" + day).hashCode().toLong()
-        val built = withTimeoutOrNull(12_000) {
-            supervisorScope {
-                val countriesJob = async { loadCountries() }
-                val eventsJob = async { fetchOnThisDay(date) }
-                val randomJob = async { fetchRandomPages(12) }
-                val pool = countriesJob.await()
-                val events = eventsJob.await()
-                val pages = randomJob.await()
-                if (pool.isEmpty() && events.isEmpty() && pages.isEmpty()) return@supervisorScope emptyList<LiveQuestion>()
-                val out = ArrayList<LiveQuestion>()
-                out += otdQuestions(events, 3, seed * 31 + 7)
-                out += randomQuestions(pages, 2, seed * 53 + 11, emptySet())
-                out += countryQuestions(pool, 7 - out.size, seed + 17)
-                if (out.size < 7) out += countryQuestions(pool, 7 - out.size, seed + 41)
-                enrich(out).distinctBy { it.prompt.text }.take(7)
-            }
-        } ?: emptyList()
+        val built = assemble(seed, genreId = null, wanted = 7, recent = emptySet(), categoryCount = 5)
         if (built.size == 7) {
             runCatching { cache.writeText(json.encodeToString(built)) }
-            lastBuildNote = "7 prompts assembled live from Wikimedia and the Country Atlas"
+            lastBuildNote = "7 prompts assembled live from Wikipedia categories and the Country Atlas"
         }
         built
     }
 
     suspend fun buildUnlimited(seed: Long, recent: Set<String> = emptySet()): List<LiveQuestion> = withContext(Dispatchers.IO) {
         if (!isOnline()) return@withContext emptyList()
-        val today = Schedule.dateFor(Schedule.todayIndex())
-        val built = withTimeoutOrNull(12_000) {
-            supervisorScope {
-                val countriesJob = async { loadCountries() }
-                val eventsJob = async { fetchOnThisDay(today) }
-                val randomJob = async { fetchRandomPages(24) }
-                val pool = countriesJob.await()
-                val events = eventsJob.await()
-                val pages = randomJob.await()
-                val out = ArrayList<LiveQuestion>()
-                out += randomQuestions(pages, 3, seed + 3, recent)
-                out += otdQuestions(events, 2, seed + 11)
-                out += countryQuestions(pool, 7 - out.size, seed + 29)
-                if (out.size < 7) out += countryQuestions(pool, 7 - out.size, seed + 53)
-                enrich(out).distinctBy { it.prompt.text }.take(7)
-            }
-        } ?: emptyList()
+        val built = assemble(seed, genreId = null, wanted = 7, recent = recent, categoryCount = 5)
         if (built.size == 7) lastBuildNote = "Fresh live set · ${built.joinToString(", ") { it.source }.split(", ").distinct().joinToString(" + ")}"
         built
     }
 
+    /**
+     * Practice used to be the one static pocket left. It now asks the same live
+     * current, narrowed to the chosen region when a category exists for it.
+     */
+    suspend fun buildPractice(genreId: String, seed: Long): List<LiveQuestion> = withContext(Dispatchers.IO) {
+        if (!isOnline()) return@withContext emptyList()
+        assemble(seed, genreId = genreId, wanted = 7, recent = emptySet(), categoryCount = 7, countries = genreId == "geo")
+    }
+
+    /** Puffer Party gets the same broad, beginner-friendly live sets as the solo dive. */
+    suspend fun buildParty(seed: Long): List<LiveQuestion> = withContext(Dispatchers.IO) {
+        if (!isOnline()) return@withContext emptyList()
+        val built = assemble(seed, genreId = null, wanted = 7, recent = emptySet(), categoryCount = 7, countries = false)
+        if (built.size == 7) lastBuildNote = "Party set assembled live from Wikipedia categories"
+        built
+    }
+
+    private suspend fun assemble(
+        seed: Long,
+        genreId: String?,
+        wanted: Int,
+        recent: Set<String>,
+        categoryCount: Int,
+        countries: Boolean = true,
+    ): List<LiveQuestion> {
+        val built = withTimeoutOrNull(16_000) {
+            supervisorScope {
+                val categoryJob = if (categoryCount > 0 && genreId != "geo") {
+                    async { categoryQuestions(categoryCount, seed + 13, genreId, recent) }
+                } else null
+                val countryJob = if (countries) async { loadCountries() } else null
+                val categories = categoryJob?.await().orEmpty()
+                val pool = countryJob?.await().orEmpty()
+                val out = ArrayList<LiveQuestion>(categories)
+                if (out.size < wanted && countries) {
+                    out += simpleCountryQuestions(pool, wanted - out.size, seed + 37, genreId ?: "geo", recent)
+                }
+                // If a narrow genre has no matching live category, a broad category
+                // still beats dropping the player into static trivia.
+                if (out.size < wanted) {
+                    out += categoryQuestions(wanted - out.size, seed + 71, genreId = null, recent = recent)
+                }
+                enrich(out).distinctBy { it.prompt.text }.take(wanted)
+            }
+        } ?: emptyList()
+        return built
+    }
+
     private suspend fun enrich(questions: List<LiveQuestion>): List<LiveQuestion> {
         if (questions.isEmpty()) return questions
-        val names = questions.filter { it.kind != "set" }
-            .flatMap { q -> q.answers.map { it.name } }
-            .distinct()
-        val views = fetchPageviews(names)
+        // Round-robin across prompts so one huge category cannot starve the
+        // others of pageview data (and therefore of depth tiers).
+        val names = LinkedHashSet<String>()
+        var rank = 0
+        while (names.size < 700) {
+            var added = false
+            for (question in questions) {
+                val answer = question.answers.getOrNull(rank) ?: continue
+                if (names.add(answer.name)) added = true
+                if (names.size >= 700) break
+            }
+            if (!added) break
+            rank += 1
+        }
+        // Attention is the rarity signal, just as it is on Krillion: a household
+        // name should be Plankton, a specialist answer should sink to the trench.
+        val views = withTimeoutOrNull(7_000) { fetchPageviews(names) }.orEmpty()
         return questions.map { q ->
-            val enriched = q.answers.map { a ->
+            val withViews = q.answers.map { a ->
                 a.copy(views = views[Normalizer.normalize(a.name)] ?: a.views)
-            }.sortedWith(compareBy<LiveAnswer> { if (it.views >= 0) it.views else Long.MAX_VALUE / 2 }.thenBy { it.population })
-            val withTiers = if (q.kind == "set") {
-                val n = enriched.size.coerceAtLeast(1)
-                enriched.mapIndexed { i, a -> a.copy(tier = setTier(i, n)) }
-            } else {
-                enriched.map { a -> a.copy(tier = entityTier(a.views)) }
+            }
+            val withTiers = when (q.kind) {
+                "set" -> {
+                    val n = withViews.size.coerceAtLeast(1)
+                    withViews.sortedByDescending { it.population }
+                        .mapIndexed { i, a -> a.copy(tier = countryTier(i, n)) }
+                }
+                "category" -> withViews.sortedByDescending { it.views }
+                    .map { a -> a.copy(tier = entityTier(a.views)) }
+                else -> withViews.map { a -> a.copy(tier = entityTier(a.views)) }
             }
             val prompt = q.prompt.copy(validCount = withTiers.size)
             q.copy(answers = withTiers, prompt = prompt)
@@ -248,6 +442,34 @@ class LiveQuestionRepository(private val context: Context) {
             }
             return@withContext LiveVerdict(null)
         }
+        // Categories are generous: a valid alternate spelling is resolved through
+        // Wikipedia redirects, then matched back into the live set. No obscure
+        // riddle, no "guess the article" dead end.
+        if (question.kind == "category") {
+            if (!isOnline()) return@withContext LiveVerdict(null, unreachable = true)
+            lastNetworkFailure = false
+            val resolved = resolveWikipediaTitle(raw)
+            if (resolved != null) {
+                val canonical = Normalizer.normalize(resolved)
+                val hit = question.answers.firstOrNull { answer ->
+                    Normalizer.normalize(answer.name) == canonical ||
+                        answer.aliases.any { Normalizer.normalize(it) == canonical }
+                }
+                if (hit != null) {
+                    return@withContext LiveVerdict(
+                        AnswerHit(
+                            answer = hit.name,
+                            rank = question.answers.indexOf(hit),
+                            tier = hit.tier.coerceIn(1, 6),
+                            points = pointsFor(hit.tier),
+                            gemFact = "Matched through a Wikipedia redirect. It counts.",
+                            viaAlias = true,
+                        )
+                    )
+                }
+            }
+            return@withContext LiveVerdict(null, unreachable = lastNetworkFailure)
+        }
         if (!isOnline()) return@withContext LiveVerdict(null, unreachable = true)
         lastNetworkFailure = false
         val expected = question.expected ?: question.answers.firstOrNull()?.name ?: return@withContext LiveVerdict(null)
@@ -278,132 +500,253 @@ class LiveQuestionRepository(private val context: Context) {
     fun note(): String? = lastBuildNote
 
     // ------------------------------------------------------------------ country sets
-    private fun countryQuestions(pool: List<Country>, wanted: Int, seed: Long): List<LiveQuestion> {
+    /**
+     * One plain clause, not a two-clause riddle. "Name a country in Europe" is a
+     * warm-up; "find a landlocked country whose capital starts with B and whose
+     * population is under 3 million" belongs in a puzzle book, not a 25 second dive.
+     */
+    private fun simpleCountryQuestions(
+        pool: List<Country>,
+        wanted: Int,
+        seed: Long,
+        genreId: String = "geo",
+        recent: Set<String> = emptySet(),
+    ): List<LiveQuestion> {
         if (wanted <= 0 || pool.isEmpty()) return emptyList()
         val rng = Random(seed)
-        val out = ArrayList<LiveQuestion>()
-        val seen = HashSet<String>()
-        val grouped = pool.filter { it.subregion.isNotBlank() }.groupBy { it.subregion }
-            .filterValues { it.size >= 7 }
-            .toList().sortedBy { it.first }
-        if (grouped.isEmpty()) return emptyList()
-        var guard = 0
-        while (out.size < wanted && guard++ < 90) {
-            val (place, base) = grouped[rng.nextInt(grouped.size)]
-            val clauses = ArrayList<Clause>()
-            val languageCounts = base.flatMap { it.languages }.groupingBy { it }.eachCount()
-                .filterValues { it in 4 until base.size - 2 }.toList().sortedBy { it.first }
-            languageCounts.shuffled(rng).take(4).forEach { (language, _) ->
-                clauses += Clause(
-                    "${language} is an official language",
-                    { language in it.languages },
-                    CountryConstraint(language = language),
-                )
+        data class Candidate(val text: String, val constraint: CountryConstraint, val matches: List<Country>)
+
+        val candidates = ArrayList<Candidate>()
+        fun add(text: String, constraint: CountryConstraint, matches: List<Country>) {
+            if (matches.size in 8..140) candidates += Candidate(text, constraint, matches)
+        }
+
+        pool.groupBy { it.region }.filterValues { it.size >= 8 }.forEach { (region, list) ->
+            val place = if (region == "Americas") "the Americas" else region
+            add("Name a country in $place.", CountryConstraint(region = region), list)
+        }
+        pool.filter { it.subregion.isNotBlank() }.groupBy { it.subregion }
+            .filterValues { it.size >= 8 }.forEach { (subregion, list) ->
+                add("Name a country in $subregion.", CountryConstraint(subregion = subregion), list)
             }
-            val currencyCounts = base.flatMap { it.currencies }.groupingBy { it }.eachCount()
-                .filterValues { it in 4 until base.size - 2 }.toList().sortedBy { it.first }
-            currencyCounts.shuffled(rng).take(3).forEach { (currency, _) ->
-                clauses += Clause(
-                    "the currency is the ${currency}",
-                    { currency in it.currencies },
-                    CountryConstraint(currency = currency),
-                )
+        pool.groupBy { it.common.first().uppercaseChar() }
+            .filter { (letter, list) -> letter in 'A'..'Z' && list.size >= 8 }
+            .forEach { (letter, list) ->
+                add("Name a country that starts with the letter $letter.",
+                    CountryConstraint(nameLetter = letter.toString()),
+                    list.filter { it.common.first().uppercaseChar() == letter })
             }
-            val sortedPop = base.map { it.population }.sorted()
-            listOf(0.25, 0.4, 0.55, 0.7).forEach { q ->
-                val cut = sortedPop[(sortedPop.size * q).toInt().coerceIn(0, sortedPop.lastIndex)]
-                clauses += Clause(
-                    "the population is under ${populationLabel(cut)}",
-                    { it.population < cut },
-                    CountryConstraint(maxPopulation = cut),
-                )
-                clauses += Clause(
-                    "the population is at least ${populationLabel(cut)}",
-                    { it.population >= cut },
-                    CountryConstraint(minPopulation = cut),
-                )
-            }
-            val capitalCounts = base.filter { it.capital.isNotBlank() }.groupBy { it.capital.first().uppercaseChar() }
-                .filterValues { it.size in 3 until base.size - 2 }.toList().sortedBy { it.first }
-            capitalCounts.shuffled(rng).take(3).forEach { (letter, _) ->
-                clauses += Clause(
-                    "the capital begins with “$letter”",
-                    { it.capital.startsWith(letter.toString(), ignoreCase = true) },
+        pool.filter { it.capital.isNotBlank() }.groupBy { it.capital.first().uppercaseChar() }
+            .filter { (letter, list) -> letter in 'A'..'Z' && list.size >= 8 }
+            .forEach { (letter, list) ->
+                add("Name a country whose capital starts with $letter.",
                     CountryConstraint(capitalLetter = letter.toString()),
-                )
+                    list)
             }
-            if (base.any { it.landlocked } && base.any { !it.landlocked }) {
-                if (base.count { it.landlocked } >= 4) clauses += Clause(
-                    "it is landlocked", { it.landlocked }, CountryConstraint(landlocked = true)
-                )
-                if (base.count { !it.landlocked } >= 4) clauses += Clause(
-                    "it has a coastline", { !it.landlocked }, CountryConstraint(landlocked = false)
-                )
+        pool.flatMap { country -> country.languages.map { it to country } }
+            .groupBy { it.first }.filterValues { it.size >= 8 }
+            .forEach { (language, pairs) ->
+                add("Name a country where $language is an official language.",
+                    CountryConstraint(language = language),
+                    pairs.map { it.second })
             }
-            val pairs = ArrayList<Pair<Clause, Clause>>()
-            for (i in clauses.indices) for (j in i + 1 until clauses.size) pairs += clauses[i] to clauses[j]
-            pairs.shuffle(rng)
-            var chosen: Pair<Clause, Clause>? = null
-            var matches: List<Country> = emptyList()
-            for (pair in pairs) {
-                if (pair.first.text == pair.second.text) continue
-                val found = base.filter { pair.first.test(it) && pair.second.test(it) }
-                if (found.size in 5..28) {
-                    chosen = pair
-                    matches = found
-                    break
+        pool.flatMap { country -> country.currencies.map { it to country } }
+            .groupBy { it.first }.filterValues { it.size >= 8 }
+            .forEach { (currency, pairs) ->
+                add("Name a country that uses the $currency.",
+                    CountryConstraint(currency = currency),
+                    pairs.map { it.second })
+            }
+        add("Name a landlocked country.", CountryConstraint(landlocked = true), pool.filter { it.landlocked })
+        add("Name a country with a coastline.", CountryConstraint(landlocked = false), pool.filter { !it.landlocked })
+
+        listOf(50_000_000L, 20_000_000L, 5_000_000L).forEach { cut ->
+            val above = pool.filter { it.population >= cut }
+            val below = pool.filter { it.population < cut }
+            add("Name a country with more than ${populationLabel(cut)} people.",
+                CountryConstraint(minPopulation = cut), above)
+            add("Name a country with fewer than ${populationLabel(cut)} people.",
+                CountryConstraint(maxPopulation = cut), below)
+        }
+
+        val chosen = ArrayList<Candidate>()
+        val prompts = HashSet<String>()
+        for (candidate in candidates.shuffled(rng)) {
+            if (!prompts.add(candidate.text)) continue
+            chosen += candidate
+            if (chosen.size >= wanted) break
+        }
+        return chosen.mapIndexedNotNull { index, candidate ->
+            val valid = candidate.matches
+                .map { country ->
+                    LiveAnswer(
+                        name = country.common,
+                        aliases = (listOf(country.common, country.official) + country.aliases).distinct()
+                            .filter { it.length >= 3 },
+                        population = country.population,
+                    )
                 }
-            }
-            if (chosen == null) continue
-            val c = mergeConstraints(chosen.first.constraint, chosen.second.constraint)
-            val valid = matches.map { country ->
-                LiveAnswer(
-                    name = country.common,
-                    aliases = (listOf(country.common, country.official) + country.aliases).distinct()
-                        .filter { it.length >= 3 },
-                    population = country.population,
-                )
-            }.sortedBy { it.name }.distinctBy { Normalizer.normalize(it.name) }
-            if (valid.size !in 5..28) continue
-            val key = Normalizer.normalize(place + "|" + valid.joinToString("|") { it.name })
-            if (!seen.add(key)) continue
-            val first = chosen.first.text
-            val second = chosen.second.text
-            val text = when (rng.nextInt(4)) {
-                0 -> "Name a country in $place where $first and $second."
-                1 -> "In $place, find a country where $first and $second."
-                2 -> "Which country in $place can say both: $first, and $second?"
-                else -> "The atlas hides a country in $place where $first and $second. Name it."
-            }
-            val id = "live-country-" + digest(text + seed + out.size)
-            val hint = "Live country atlas · ${valid.size} countries satisfy both clues."
+                .sortedByDescending { it.population }
+                .distinctBy { Normalizer.normalize(it.name) }
+            val id = "live-country-" + digest(candidate.text)
+            if (recent.contains(id)) return@mapIndexedNotNull null
             val prompt = Prompt(
                 id = id,
-                genreId = "live",
+                genreId = genreId,
                 subgenre = "LIVE ATLAS",
-                text = text,
+                text = candidate.text,
                 kind = "live_country",
                 target = "",
-                hint = hint,
+                hint = "Any valid country counts. Rarer answers sink deeper.",
                 validCount = valid.size,
-                difficulty = 3,
+                difficulty = 1,
                 isNew = true,
                 live = true,
                 source = "COUNTRY ATLAS",
                 sourceUrl = "https://github.com/mledoze/countries",
             )
-            out += LiveQuestion(
+            LiveQuestion(
                 id = id,
                 prompt = prompt,
                 answers = valid,
                 kind = "set",
                 source = "COUNTRY ATLAS",
                 sourceUrl = "https://github.com/mledoze/countries",
-                constraint = mergeConstraints(c, CountryConstraint(subregion = place)),
+                constraint = candidate.constraint,
+                fetchedAt = System.currentTimeMillis(),
+            )
+        }
+    }
+
+    // ------------------------------------------------------------------ live categories
+    private suspend fun categoryQuestions(
+        wanted: Int,
+        seed: Long,
+        genreId: String?,
+        recent: Set<String>,
+    ): List<LiveQuestion> {
+        if (wanted <= 0) return emptyList()
+        val rng = Random(seed)
+        val exact = CategoryPrompts.filter { genreId.isNullOrBlank() || it.genreId == genreId }
+        val fallback = CategoryPrompts.filter { !exact.contains(it) }
+        val chosen = (exact.shuffled(rng) + fallback.shuffled(rng))
+            .distinctBy { it.category }
+            .take((wanted + 4).coerceAtMost(CategoryPrompts.size))
+        if (chosen.isEmpty()) return emptyList()
+        // Wikimedia asks clients to be gentle. Three at a time is plenty and
+        // keeps a first dive well clear of the rate limiter.
+        val fetched = chosen.chunked(3).flatMap { chunk ->
+            supervisorScope {
+                chunk.map { definition -> async { definition to categoryTitles(definition) } }.awaitAll()
+            }
+        }
+        val out = ArrayList<LiveQuestion>()
+        for ((definition, titles) in fetched) {
+            if (out.size >= wanted) break
+            val answers = ArrayList<LiveAnswer>()
+            val seen = HashSet<String>()
+            for (title in titles) {
+                if (!categoryTitleOk(definition, title)) continue
+                val base = title.substringBefore(" (").trim().trimEnd(',', '.')
+                if (base.length !in 2..64) continue
+                val norm = Normalizer.normalize(base)
+                if (norm.length < 2 || !seen.add(norm)) continue
+                val aliases = listOf(
+                    title, base,
+                    title.replace("&", "and"), base.replace("&", "and"),
+                    title.replace(" and ", " & "), base.replace(" and ", " & "),
+                ).map { it.trim() }.distinct().filter { it.length >= 3 }
+                answers += LiveAnswer(name = base, aliases = aliases, tier = 4)
+            }
+            if (answers.size < 10) continue
+            // A list page is often alphabetical. Shuffle before enrichment so a
+            // 700-title pageview budget samples the whole category, not just A–M.
+            val ordered = answers.shuffled(rng)
+            val id = "live-category-" + digest(definition.category)
+            if (recent.contains(id)) continue
+            val fromList = definition.listPage != null
+            val sourceUrl = if (fromList) {
+                "https://en.wikipedia.org/wiki/" + URLEncoder.encode(definition.listPage!!.replace(' ', '_'), "UTF-8")
+            } else {
+                "https://en.wikipedia.org/wiki/Category:" +
+                    URLEncoder.encode(definition.category.replace(' ', '_'), "UTF-8")
+            }
+            val sourceName = if (fromList) "WIKIPEDIA LIST" else "WIKIPEDIA CATEGORIES"
+            val prompt = Prompt(
+                id = id,
+                genreId = if (genreId.isNullOrBlank()) "live" else genreId,
+                subgenre = if (fromList) "LIVE LIST" else "LIVE CATEGORY",
+                text = definition.text,
+                kind = "live_category",
+                target = "",
+                hint = "Name any answer that fits. Rarer answers sink deeper.",
+                validCount = ordered.size,
+                difficulty = 1,
+                isNew = true,
+                live = true,
+                source = sourceName,
+                sourceUrl = sourceUrl,
+            )
+            out += LiveQuestion(
+                id = id,
+                prompt = prompt,
+                answers = ordered,
+                kind = "category",
+                source = sourceName,
+                sourceUrl = sourceUrl,
                 fetchedAt = System.currentTimeMillis(),
             )
         }
         return out
+    }
+
+    private suspend fun categoryTitles(definition: CategoryPrompt): List<String> {
+        val live = definition.listPage?.let { fetchListLinks(it, definition) }.orEmpty()
+            .ifEmpty { fetchCategoryMembers(definition.category) }
+        return (definition.seed + live).distinct()
+    }
+
+    private suspend fun fetchListLinks(page: String, definition: CategoryPrompt): List<String> {
+        val encoded = URLEncoder.encode(page, "UTF-8")
+        val url = "https://en.wikipedia.org/w/api.php?action=parse&page=$encoded" +
+            "&prop=links&redirects=1&format=json&formatversion=2"
+        val body = get(url) ?: return emptyList()
+        return runCatching {
+            Json.parseToJsonElement(body).jsonObject.obj("parse")?.get("links")?.jsonArray
+                ?.mapNotNull { item ->
+                    val obj = item as? JsonObject ?: return@mapNotNull null
+                    if (obj["ns"]?.jsonPrimitive?.intOrNull != 0) return@mapNotNull null
+                    obj.str("title")
+                }
+                ?.filter { categoryTitleOk(definition, it) }
+                ?.distinct()
+                ?.take(1_200)
+                ?: emptyList()
+        }.getOrDefault(emptyList())
+    }
+
+    private suspend fun fetchCategoryMembers(category: String): List<String> {
+        val encoded = URLEncoder.encode("Category:$category", "UTF-8")
+        val url = "https://en.wikipedia.org/w/api.php?action=query&list=categorymembers" +
+            "&cmtitle=$encoded&cmlimit=500&cmtype=page&cmnamespace=0&format=json&formatversion=2"
+        val body = get(url) ?: return emptyList()
+        return runCatching {
+            Json.parseToJsonElement(body).jsonObject.obj("query")?.get("categorymembers")?.jsonArray
+                ?.mapNotNull { (it as? JsonObject)?.str("title") }
+                ?: emptyList()
+        }.getOrDefault(emptyList())
+    }
+
+    private fun categoryTitleOk(definition: CategoryPrompt, title: String): Boolean {
+        val lower = title.lowercase(Locale.ROOT)
+        if (lower.length !in 2..90) return false
+        if (listOf("list of", "lists of", "outline of", "index of", "timeline of",
+                "glossary", "category:", "portal:", "template:", "wikipedia:", "draft:").any { lower.startsWith(it) }) return false
+        if ("disambiguation" in lower) return false
+        if (Normalizer.normalize(title) in definition.exclude) return false
+        if (definition.block.any { it in lower }) return false
+        if (lower.endsWith(" stub")) return false
+        return true
     }
 
     private fun mergeConstraints(a: CountryConstraint, b: CountryConstraint): CountryConstraint = CountryConstraint(
@@ -415,6 +758,7 @@ class LiveQuestionRepository(private val context: Context) {
         minPopulation = maxOf(a.minPopulation ?: 0L, b.minPopulation ?: 0L).takeIf { it > 0L },
         maxPopulation = minOf(a.maxPopulation ?: Long.MAX_VALUE, b.maxPopulation ?: Long.MAX_VALUE).takeIf { it < Long.MAX_VALUE },
         capitalLetter = a.capitalLetter ?: b.capitalLetter,
+        nameLetter = a.nameLetter ?: b.nameLetter,
     )
 
     private fun verifyCountry(raw: String, constraint: CountryConstraint?): String? {
@@ -432,7 +776,8 @@ class LiveQuestionRepository(private val context: Context) {
             (constraint.landlocked == null || constraint.landlocked == hit.landlocked) &&
             (constraint.minPopulation == null || hit.population >= constraint.minPopulation) &&
             (constraint.maxPopulation == null || hit.population <= constraint.maxPopulation) &&
-            (constraint.capitalLetter == null || hit.capital.startsWith(constraint.capitalLetter, true))
+            (constraint.capitalLetter == null || hit.capital.startsWith(constraint.capitalLetter, true)) &&
+            (constraint.nameLetter == null || hit.common.startsWith(constraint.nameLetter, true))
         return if (passes) hit.common else null
     }
 
@@ -553,25 +898,46 @@ class LiveQuestionRepository(private val context: Context) {
     }
 
     // ------------------------------------------------------------------ live attention
-    private suspend fun fetchPageviews(names: List<String>): Map<String, Long> {
-        val result = HashMap<String, Long>()
-        val wanted = names.map { it.replace('_', ' ') }.distinct().take(240)
-        for (chunk in wanted.chunked(40)) {
-            val encoded = URLEncoder.encode(chunk.joinToString("|"), "UTF-8")
-            val body = get("https://en.wikipedia.org/w/api.php?action=query&prop=pageviews&pvipdays=30&redirects=1&titles=$encoded&format=json&formatversion=2") ?: continue
-            val root = runCatching { Json.parseToJsonElement(body).jsonObject }.getOrNull() ?: continue
-            val pages = root.obj("query")?.get("pages")?.jsonArray ?: continue
-            for (element in pages) {
-                val page = element as? JsonObject ?: continue
-                val title = page.str("title") ?: continue
-                val total = page.obj("pageviews")?.values?.sumOf { v ->
-                    v.jsonPrimitive.contentOrNull?.toLongOrNull() ?: 0L
-                } ?: 0L
-                if (total > 0) {
-                    result[Normalizer.normalize(title)] = total
-                    viewCache[Normalizer.normalize(title)] = total
+    private suspend fun fetchPageviews(names: Collection<String>): Map<String, Long> {
+        val wanted = names.map { it.replace('_', ' ') }.distinct().take(700)
+        val unknown = wanted.filter { viewCache[Normalizer.normalize(it)] == null }
+        if (unknown.isNotEmpty()) {
+            // Four small chunks at a time: 14 parallel calls trip Wikimedia's
+            // rate limiter on a cold cache, and a limiter is not a fair way to
+            // lose a prompt.
+            val parts = unknown.chunked(50).chunked(4).flatMap { wave ->
+                supervisorScope {
+                    wave.map { chunk -> async { fetchPageviewChunk(chunk) } }.awaitAll()
                 }
             }
+            parts.forEach { part -> part.forEach { (key, value) -> viewCache[key] = value } }
+        }
+        return wanted.mapNotNull { name ->
+            viewCache[Normalizer.normalize(name)]?.let { Normalizer.normalize(name) to it }
+        }.toMap()
+    }
+
+    private suspend fun fetchPageviewChunk(chunk: List<String>): Map<String, Long> {
+        val encoded = URLEncoder.encode(chunk.joinToString("|"), "UTF-8")
+        val body = get("https://en.wikipedia.org/w/api.php?action=query&prop=pageviews&pvipdays=30&redirects=1&titles=$encoded&format=json&formatversion=2")
+            ?: return emptyMap()
+        val root = runCatching { Json.parseToJsonElement(body).jsonObject }.getOrNull() ?: return emptyMap()
+        val result = HashMap<String, Long>()
+        val pages = root.obj("query")?.get("pages")?.jsonArray ?: return emptyMap()
+        for (element in pages) {
+            val page = element as? JsonObject ?: continue
+            val title = page.str("title") ?: continue
+            val total = page.obj("pageviews")?.values?.sumOf { v ->
+                v.jsonPrimitive.contentOrNull?.toLongOrNull() ?: 0L
+            } ?: 0L
+            if (total > 0) result[Normalizer.normalize(title)] = total
+        }
+        // Redirects let "Labrador" inherit the attention of "Labrador Retriever".
+        root.obj("query")?.arr("redirects")?.forEach { redirect ->
+            val obj = redirect as? JsonObject ?: return@forEach
+            val from = obj.str("from") ?: return@forEach
+            val to = obj.str("to") ?: return@forEach
+            result[Normalizer.normalize(to)]?.let { result[Normalizer.normalize(from)] = it }
         }
         return result
     }
@@ -666,6 +1032,18 @@ class LiveQuestionRepository(private val context: Context) {
             }
         }
     }.onFailure { lastNetworkFailure = true }.getOrNull()
+
+    private fun countryTier(index: Int, total: Int): Int {
+        val p = index.toDouble() / total.coerceAtLeast(1)
+        return when {
+            p < 0.06 -> 1
+            p < 0.16 -> 2
+            p < 0.36 -> 3
+            p < 0.64 -> 4
+            p < 0.85 -> 5
+            else -> 6
+        }
+    }
 
     private fun setTier(index: Int, total: Int): Int {
         val p = index.toDouble() / total.coerceAtLeast(1)
